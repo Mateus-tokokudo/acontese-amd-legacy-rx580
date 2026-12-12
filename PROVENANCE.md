@@ -1,0 +1,19 @@
+# Procedência e licenças
+
+| Componente | Base conferida | Licença e alterações |
+|---|---|---|
+| larp / LarpCity | Canal AMD v1.2.4, commit `1c9c236d3119fd7aef3443554e457739243f0692` | GPL-3.0-or-later no manifesto do workspace e texto GPLv3. A linhagem inclui o VIctory de Marvisak e o larp de CNF, conforme os créditos do LMScenova. |
+| LMScenova-Larp | Pacote 1.2.0, aviso `licencas/TERCEIROS.txt` e patch sobre a base acima | GPL-3.0-or-later para o patch do motor. O lançador C# do pacote é um componente separado. |
+| victory-rx580 | Snapshot v0.3.5 em `533901a4` | GPL-3.0-or-later. A adaptação local usa a lógica de wave32 em host wave64 e técnicas de emulação na RX 580. O snapshot de referência fica na engenharia local. |
+| Motor Acontese AMD Legacy | Linhagem local `rx580-124`, revisão `d704f8f`, com seleção de alterações de 12/12/2026 | GPL-3.0-or-later. Corrige alinhamento da resolução de render, adapta substitutos para wave64 e GPU sem DXR, e evolui a compilação em segundo plano, as chaves de cache e os diagnósticos. |
+| vodka | Snapshot local identificado como `9ce1d887` | GPL-3.0-or-later no manifesto e GPLv3 no LICENSE. Há alterações derivadas no otimizador de DXIL. A revisão da correspondência de trechos segue registrada localmente. |
+| AconteseNvidia | Pacote-fonte AMD 1.3.0 | GPL-3.0-or-later no workspace e GPLv3 no pacote. Acontese AMD Legacy adapta o perfil, o diagnóstico da instalação e o ambiente local de execução. |
+| vkd3d-proton | v3.2, commit `16ff748bd71a8662ac993fdf66f79370357608c4` | LGPL-2.1-or-later no COPYING. O patch de compatibilidade em revisão tem essa base. [Avisos do upstream](https://github.com/HansKristian-Work/vkd3d-proton/blob/v3.2/COPYING) |
+| DXVK | 2.6.2 indicado no pacote LMScenova | zlib no texto de licença fornecido. Dependência externa. [Licença do DXVK 2.6.2](https://github.com/doitsujin/dxvk/blob/v2.6.2/LICENSE) |
+| AMD FidelityFX / FSR | SDK indicado no pacote LMScenova | O aviso local atribui MIT à sua cópia. A versão e os termos de redistribuição de um binário específico dependem de verificação antes de incluí-lo num pacote. [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) |
+| roxmltree | 0.21.3, registrado em `launcher/Cargo.lock` | MIT ou Apache-2.0. Leitura do manifesto local da instalação. |
+| AMD D3D12 Memory Allocator e NVIDIA Image Scaling | Arquivos vendorizados pelo larp | Licença MIT conforme os arquivos de licença e avisos das respectivas pastas. |
+
+O larp-amd é a origem indicada para o material examinado do Larp-Fall. A auditoria local das tags comparou as árvores públicas e não encontrou mudança de código entre as versões examinadas. Nenhum código novo do Larp-Fall foi adotado. A equivalência dos executáveis distribuídos segue sem verificação.
+
+A preparação preserva os avisos de copyright nos arquivos de origem. A oferta de um executável GPL deve incluir acesso ao Código-Fonte Correspondente nos termos da licença. [GNU GPL v3, seções 1 e 6](https://www.gnu.org/licenses/gpl-3.0-standalone.html)
