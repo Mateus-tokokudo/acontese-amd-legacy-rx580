@@ -1,14 +1,18 @@
 # Histórico de alterações
 
-## Em preparação
+## 0.1.0 em revisão
 
-- Executável, TOML, atalhos e convenção dos pacotes adotam o nome Acontese AMD Legacy. A migração mantém a configuração legada disponível.
+### Compatibilidade gráfica
 
-- Aba Gráficos e configurações F10 preservadas. Removidos o gerenciador de mods, o carregamento automático de plugins de mods e a integração com treinadores.
-- Lançador identifica o executável e o destino dos dados pelo manifesto local. Arte da instalação e ícone herdado saíram do fonte distribuível.
+- Ajuste no cálculo da resolução interna que corrige a tela branca observada no caso de largura em meia escala e altura alinhada de forma diferente.
+- Compatibilidade de operações wave32 em hosts wave64 e componentes para converter mesh shaders em compute e vertex shaders.
+- RCAS para nitidez do FSR, com tratamento da faixa HDR e de valores não finitos.
+- Componentes de viés de textura e composição do HUD no MVFG. Ajustes experimentais ainda dependem de validação separada.
 
-- Perfil RX 580 como única seleção de desempenho, com FSR em Desempenho e saída de 1280×720.
-- Configurações automáticas e perfis antigos migram para RX 580. Edições manuais permanecem salvas.
-- Atualizador de releases e instalação de pacotes assinados desativados enquanto o projeto define sua distribuição.
-- Correção do tamanho de render e compatibilidade wave32 em hardware wave64.
-- Melhorias de registro para filas e pipelines. Opções experimentais dependem de validação separada.
+### Lançador
+
+- Perfil RX 580 com 1280×720, FSR em Desempenho e geração de quadros desligada.
+- Gráficos e configurações F10 preservados. Retirados o gerenciador de mods, o carregamento automático de mods e a ponte de controle de treinadores.
+- Executável e atalhos com o nome Acontese AMD Legacy. A configuração antiga continua disponível após salvar no novo TOML.
+- Identificação da instalação do título pelo manifesto local. Os arquivos de arte e o ícone herdado não são necessários ao build.
+- Atualizador automático e instalação de pacotes pelo aplicativo permanecem desativados.

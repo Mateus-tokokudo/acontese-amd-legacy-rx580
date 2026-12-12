@@ -1,29 +1,38 @@
 # Acontese AMD Legacy
 
-O Acontese AMD Legacy reúne uma camada de compatibilidade em Rust e um lançador para Windows. O alvo atual é a AMD Radeon RX 580 2048SP (Polaris, 8 GB), sem mesh shaders nem ray tracing em hardware, com o vkd3d-proton. O único perfil selecionável no lançador é **RX 580**. A aba Gráficos e os ajustes do F10 fazem parte da edição. A integração com mod menus foi removida.
+Lançador para Windows x64 e patches para adaptar o motor larp à Radeon RX 580 2048SP (Polaris, 8 GB), uma GPU que não oferece mesh shaders nem DXR. A instalação de referência usou vkd3d-proton. O perfil RX 580 configura saída de 1280×720, FSR em Desempenho e geração de quadros desligada.
 
-## Desempenho observado
+Este repositório reúne o código do lançador, os patches gráficos revisados do motor, o patch do vkd3d-proton e as ferramentas de medição. Para executar o jogo, é necessária uma instalação compatível própria e um motor já instalado.
 
-Em 12/12/2026, a configuração de referência apresentou cerca de **15–16 FPS renderizados** na cidade a 1280×720, com FSR em Desempenho e SplitCam fechado. Na mesma sessão, antes de fechar o SplitCam, a leitura ficava entre **10 e 11,5 FPS**. A taxa varia com a cena e a disponibilidade de GPU e VRAM. A medição é da instalação de referência. O binário de preparação ainda precisa de validação em jogo.
+## O que mudou
 
-## Compilação da cópia de trabalho
+- **Renderização em 720p.** Corrigimos o caso em que o cálculo deixava a largura interna exatamente na metade da saída, com a altura alinhada de forma diferente. Na rodada de referência em que 1280×720 resultou em 656×368 internos, não houve quadros brancos nas 344 amostras verificadas.
+- **Compatibilidade Polaris.** O motor adapta operações wave32 em hardware wave64 e traduz mesh shaders por compute e vertex shaders. Os patches incluem componentes de vertex pull, viés de textura e composição de HUD. Alguns componentes exigem a integração completa do motor.
+- **Lançador.** A edição oferece um perfil RX 580, mantém os ajustes gráficos do F10 e remove a integração com mod menus e treinadores. O lançador obtém a identidade do título a partir do manifesto local e migra a configuração de `AconteseNvidia.toml` para `AconteseAMDLegacy.toml` ao salvar.
+- **Atualizações.** O atualizador permanece desativado enquanto a distribuição é preparada.
 
-Use Windows x64, Rust com o alvo `x86_64-pc-windows-msvc`, Visual Studio Build Tools com C++, Windows SDK com `rc.exe` e o DirectX Shader Compiler disponível em `PATH` ou por `DXC`. Execute em um terminal de desenvolvedor do Visual Studio, a partir da raiz:
+[Histórico detalhado](CHANGELOG.md) · [Patches gráficos](engine/patches/README.md)
+
+## Desempenho de referência
+
+Em 12/12/2026, a RX 580 2048SP de 8 GB apresentou cerca de **15–16 FPS renderizados** na cidade a 1280×720, com FSR em Desempenho e SplitCam fechado. Na mesma sessão, com SplitCam aberto, a leitura foi de 10–11,5 FPS. São medições da instalação de referência. O pacote interno mais recente foi validado em simulação, sem medição em jogo.
+
+## Compilar o lançador
+
+Use Windows x64, Rust com o toolchain indicado no projeto, Visual Studio Build Tools com C++ e Windows SDK com `rc.exe` no PATH. A partir da raiz:
 
 ~~~powershell
-cargo build --locked --release --manifest-path engine/Cargo.toml -p larp
 cargo build --locked --release --manifest-path launcher/Cargo.toml
 cargo test --locked --release --manifest-path launcher/Cargo.toml
 ~~~
 
-O primeiro comando usa a árvore local completa do motor. O Git inclui o lançador e os patches gráficos auditados em `engine/patches/`. Os módulos vinculados a dados do título seguem em revisão para distribuição.
+O binário se chama `AconteseAMDLegacy.exe`. Os patches do motor têm uma base LarpCity AMD 1.2.4 documentada separadamente. [Configuração](docs/configuracao.md) · [Como aplicar os patches](engine/patches/README.md)
 
-## Configuração
+## Créditos
 
-Abra o lançador, selecione a instalação local com `MicrosoftGame.Config` e indique o executável do motor na configuração. Escolha **RX 580** para aplicar 1280×720, FSR em Desempenho e geração de quadros desativada. O estado **Personalizado** registra edições manuais. O guia descreve o nome atual do arquivo de configuração e a proposta de migração. [Configuração do lançador](docs/configuracao.md)
+- **AconteseNvidia 1.3.0**, de **baianoleek** e **badDevelopper**, é a base do lançador.
+- **larp / LarpCity**, creditado no lançador a **gamingwithhomie** e contribuidores, fornece a base do motor, na linhagem do **larp de CNF** e do **VIctory de Marvisak**. Os créditos herdados atribuem melhorias de interface e compatibilidade ao **Darner de tyr0nsur**.
+- **LMScenova-Larp** e **victory-rx580** são as referências para compatibilidade com Polaris. O trabalho local também consultou e adaptou componentes do **vodka**.
+- **vkd3d-proton**, **DXVK**, **AMD FidelityFX / FSR**, **AMD D3D12 Memory Allocator**, **NVIDIA Image Scaling** e **roxmltree** são creditados com suas licenças e notas de procedência. [Procedência e licenças por componente](PROVENANCE.md)
 
-## Limitações
-
-A compatibilidade foi medida na RX 580 2048SP de 8 GB. O carregamento inicial pode demorar por causa da compilação de pipelines. Cenas mais pesadas, pressão de VRAM e aplicativos de captura podem reduzir a taxa de quadros. A tradução em placas sem DXR tem limitações visuais. Os resultados do piloto mesh→vertex ficaram dentro da variação dos controles.
-
-Os arquivos do jogo, saves, imagens pessoais e caches pertencem à instalação do usuário. Consulte os créditos e o estado das dependências no documento de procedência. [Procedência e licenças](PROVENANCE.md)
+O lançador e os patches derivados do larp seguem GPL-3.0-or-later. O patch do vkd3d-proton segue a licença do componente de origem. [Licença principal](LICENSE)
