@@ -1,6 +1,6 @@
 # Configuração e migração do lançador
 
-O executável é `AconteseAMDLegacy.exe`. Ele lê `AconteseAMDLegacy.toml` ao lado do binário. Se o arquivo novo estiver ausente, lê `AconteseNvidia.toml`. Ao salvar pela primeira vez, grava o TOML com o nome novo e preserva o antigo. O primeiro carregamento aplica o perfil RX 580. Um TOML existente marcado como **Personalizado** mantém os ajustes manuais.
+O executável é `AconteseAMDLegacy.exe`. Ele lê `AconteseAMDLegacy.toml` ao lado do binário. Se o arquivo novo estiver ausente, lê `AconteseNvidia.toml`. Ao salvar pela primeira vez, grava o TOML com o nome novo e preserva o antigo. O primeiro carregamento (ou migração do perfil `rx580` v0.1.0) aplica o perfil **Onda 3 RX 580 Desempenho**, podendo alternar na tela inicial para **Onda 2 RX 580 Qualidade**. Um TOML existente marcado como **Personalizado** mantém os ajustes manuais.
 
 Os atalhos novos usam **Acontese AMD Legacy** na Área de Trabalho e no Menu Iniciar. Os atalhos antigos continuam disponíveis até a remoção pelo usuário.
 

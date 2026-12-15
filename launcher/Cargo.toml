@@ -1,7 +1,7 @@
 [package]
 name = "acontese"
 description = "Acontese AMD Legacy: lançador para o motor larp em placas AMD sem mesh shader (RX 580). Derivado do AconteseNvidia 1.3.0."
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"

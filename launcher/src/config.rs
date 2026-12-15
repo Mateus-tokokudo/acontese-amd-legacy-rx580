@@ -212,9 +212,9 @@ impl Launcher {
     fn carregar_toml(texto: &str) -> Self {
         let mut cfg = Self::default();
         cfg.apply_toml(texto);
-        // Usa o perfil RX 580 em instalações novas e migra presets antigos.
-        if matches!(cfg.perfil.as_str(), "auto" | "vram8" | "vram12" | "vram16" | "max_fps") {
-            crate::profiles::aplicar(&mut cfg, crate::profiles::Perfil::Rx580, None);
+        // Usa o perfil RX 580 Desempenho em instalações novas e migra presets antigos.
+        if matches!(cfg.perfil.as_str(), "auto" | "rx580" | "vram8" | "vram12" | "vram16" | "max_fps") {
+            crate::profiles::aplicar(&mut cfg, crate::profiles::Perfil::Rx580Desempenho, None);
         }
         cfg
     }
@@ -678,13 +678,16 @@ vehicle_auto_center = false\r\n";
 
     #[test]
     fn carregamento_aplica_rx580_e_preserva_ajustes_manuais() {
-        for perfil in ["", "auto", "vram8", "vram12", "vram16", "max_fps"] {
+        for perfil in ["", "auto", "rx580", "vram8", "vram12", "vram16", "max_fps"] {
             let texto = if perfil.is_empty() { String::new() } else { format!("perfil = '{perfil}'\n") };
             let cfg = Launcher::carregar_toml(&texto);
-            assert_eq!(cfg.perfil, "rx580", "{perfil}");
+            assert_eq!(cfg.perfil, "rx580_o3_desempenho", "{perfil}");
             assert_eq!(cfg.resolution, "1280x720", "{perfil}");
-            assert_eq!(cfg.upscaler_mode, "performance", "{perfil}");
+            assert_eq!(cfg.upscaler, "dittosr", "{perfil}");
+            assert_eq!(cfg.upscaler_mode, "ultra performance", "{perfil}");
         }
+        let q = Launcher::carregar_toml("perfil = 'rx580_o2_qualidade'\n");
+        assert_eq!(q.perfil, "rx580_o2_qualidade");
         let cfg = Launcher::carregar_toml("perfil = 'custom'\nresolution = '1600x900'\n");
         assert_eq!(cfg.perfil, "custom");
         assert_eq!(cfg.resolution, "1600x900");

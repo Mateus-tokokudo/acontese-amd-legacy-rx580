@@ -77,8 +77,8 @@ impl HardwareInfo {
     }
 
     pub fn perfil_recomendado(&self) -> &'static str {
-        // Acontese AMD Legacy: só o perfil da RX 580 está liberado, então ele é o recomendado em qualquer máquina.
-        "rx580"
+        // Acontese AMD Legacy: perfil RX 580 Desempenho (Onda 3) é o padrão recomendado.
+        "rx580_o3_desempenho"
     }
 }
 

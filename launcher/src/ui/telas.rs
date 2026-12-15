@@ -236,8 +236,8 @@ const LARGURA_DUAS_COLUNAS: f32 = 820.0;
 const GRADE_MIN: f32 = 420.0;
 
 /// Os 4 perfis da tela inicial, nesta ordem.
-// acontese-amdlegacy: o perfil testado da RX 580 entra no lugar do Qualidade (16 GB+), que não serve a esta placa.
-const PERFIS_INICIO: [Perfil; 4] = [Perfil::Rx580, Perfil::Vram8, Perfil::Vram12, Perfil::MaxFps];
+// acontese-amdlegacy: Onda 3 RX 580 Desempenho e Onda 2 RX 580 Qualidade ocupam os dois primeiros cartões.
+const PERFIS_INICIO: [Perfil; 4] = [Perfil::Rx580Desempenho, Perfil::Rx580Qualidade, Perfil::Vram8, Perfil::Vram12];
 
 /// A identidade visual de um perfil: nome, ícone, cor e a pílula de memória de vídeo (a curta vale nos cartões
 /// estreitos; a da Qualidade brilha).
@@ -253,7 +253,8 @@ struct VisualPerfil {
 
 fn visual_perfil(p: Perfil) -> VisualPerfil {
     match p {
-        Perfil::Rx580 => VisualPerfil { nome: "RX 580", icone: ic::ESCUDO, cor: theme::LARANJA, pilula: "Testado", curta: "Testado", halo: false, degrade: "perfil_rx580" },
+        Perfil::Rx580Desempenho => VisualPerfil { nome: "Onda 3 RX 580", icone: ic::RAIO, cor: theme::VERDE, pilula: "Desempenho", curta: "Onda 3", halo: false, degrade: "perfil_rx580_o3" },
+        Perfil::Rx580Qualidade => VisualPerfil { nome: "Onda 2 RX 580", icone: ic::ESCUDO, cor: theme::LARANJA, pilula: "Qualidade", curta: "Onda 2", halo: false, degrade: "perfil_rx580_o2" },
         Perfil::Vram8 => VisualPerfil { nome: "Leve", icone: ic::FOLHA, cor: theme::AZUL, pilula: "8 GB VRAM", curta: "8 GB", halo: false, degrade: "perfil_leve" },
         Perfil::Vram12 => VisualPerfil {
             nome: "Equilibrado",
@@ -1475,9 +1476,9 @@ mod tests {
     fn cada_perfil_do_inicio_tem_identidade_propria() {
         let v: Vec<VisualPerfil> = PERFIS_INICIO.into_iter().map(visual_perfil).collect();
         let nomes: Vec<&str> = v.iter().map(|p| p.nome).collect();
-        assert_eq!(nomes, ["RX 580", "Leve", "Equilibrado", "Máximo FPS"]); // acontese-amdlegacy: RX 580 no lugar da Qualidade
+        assert_eq!(nomes, ["Onda 3 RX 580", "Onda 2 RX 580", "Leve", "Equilibrado"]); // acontese-amdlegacy: perfis calibrados na RX 580
         let pilulas: Vec<&str> = v.iter().map(|p| p.pilula).collect();
-        assert_eq!(pilulas, ["Testado", "8 GB VRAM", "12 GB VRAM", "Sem Frame Gen"]);
+        assert_eq!(pilulas, ["Desempenho", "Qualidade", "8 GB VRAM", "12 GB VRAM"]);
         // Cada degradê do cartão ativo tem nome próprio (o cache de pincéis é por nome) e só a Qualidade brilha.
         for (i, a) in v.iter().enumerate() {
             assert!(v.iter().skip(i + 1).all(|b| b.degrade != a.degrade && b.icone != a.icone));

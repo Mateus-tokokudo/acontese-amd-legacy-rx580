@@ -195,8 +195,8 @@ fn etapa_perfil(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alvos: &mut Vec
     );
     let mut y = cabecalho(gfx, x, y, w, "Escolha o perfil do seu PC", &pc);
     let rec = hw.perfil_recomendado();
-    // Acontese AMD Legacy: o assistente só oferece o perfil da RX 580 (os outros estão travados).
-    for p in Perfil::ALL.into_iter().filter(|p| *p == Perfil::Rx580) {
+    // Acontese AMD Legacy: o assistente oferece apenas os dois perfis calibrados da RX 580.
+    for p in Perfil::ALL.into_iter().filter(|p| p.liberado()) {
         let r = Ret::new(x, y, w, 50.0);
         let ativo = est.cfg.perfil == p.id();
         let hover = est.hover_em(&r);

@@ -170,6 +170,9 @@ pub fn env_vars_para_execucao(
     if cfg.dred_enabled {
         push("LARP_D3D12_DRED", "1".to_owned());
     }
+    if cfg.perfil == "rx580_o3_desempenho" {
+        push("LARP_BARRIER_ACCESS", "1".to_owned());
+    }
     if cfg.telemetry_enabled {
         let jsonl = logs_dir.join("telemetry.jsonl");
         push("LARP_TELEMETRY_JSONL", jsonl.to_string_lossy().into_owned());
@@ -274,7 +277,7 @@ fn confirmar_avisos(avisos: &[String]) -> bool {
         IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
     };
     let texto = format!(
-        "Antes de abrir, na RX 580:\n\n• {}\n\nO perfil \"RX 580 (testado)\" na tela inicial volta ao ajuste que funcionou.\n\nAbrir mesmo assim?",
+        "Antes de abrir, na RX 580:\n\n• {}\n\nOs perfis \"Onda 3 RX 580 Desempenho\" e \"Onda 2 RX 580 Qualidade\" na tela inicial voltam aos ajustes validados.\n\nAbrir mesmo assim?",
         avisos.join("\n\n• ")
     );
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
@@ -469,10 +472,12 @@ mod tests {
 
     #[test]
     fn perfil_rx580_sem_avisos() {
-        let mut cfg = Launcher::default();
-        crate::profiles::aplicar(&mut cfg, crate::profiles::Perfil::Rx580, None);
-        assert!(avisos_rx580(&cfg, crate::hardware::GpuVendor::Amd).is_empty());
-        assert_eq!(cfg.game_extras.get("people_texture_limit").map(String::as_str), Some("low"));
+        for p in [crate::profiles::Perfil::Rx580Desempenho, crate::profiles::Perfil::Rx580Qualidade] {
+            let mut cfg = Launcher::default();
+            crate::profiles::aplicar(&mut cfg, p, None);
+            assert!(avisos_rx580(&cfg, crate::hardware::GpuVendor::Amd).is_empty(), "{p:?}");
+            assert_eq!(cfg.game_extras.get("people_texture_limit").map(String::as_str), Some("low"));
+        }
     }
 
     #[test]

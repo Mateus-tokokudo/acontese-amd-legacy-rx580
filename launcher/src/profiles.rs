@@ -7,8 +7,10 @@ use crate::hardware::{GpuVendor, HardwareInfo};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Perfil {
-    /// Acontese AMD Legacy: o ajuste medido na RX 580 8 GB. Por enquanto é o único perfil liberado.
-    Rx580,
+    /// Onda 3 RX 580 Desempenho: maior fluidez medida na RX 580 (DittoSR Ultra Desempenho + barreiras otimizadas).
+    Rx580Desempenho,
+    /// Onda 2 RX 580 Qualidade: equilíbrio visual medido na RX 580 (DittoSR Desempenho, render 656x368).
+    Rx580Qualidade,
     Vram8,
     Vram12,
     Vram16,
@@ -17,8 +19,9 @@ pub enum Perfil {
 }
 
 impl Perfil {
-    pub const ALL: [Perfil; 6] = [
-        Perfil::Rx580,
+    pub const ALL: [Perfil; 7] = [
+        Perfil::Rx580Desempenho,
+        Perfil::Rx580Qualidade,
         Perfil::Vram8,
         Perfil::Vram12,
         Perfil::Vram16,
@@ -26,20 +29,21 @@ impl Perfil {
         Perfil::Custom,
     ];
 
-    /// Acontese AMD Legacy: só o perfil da RX 580 pode ser escolhido. Os outros aparecem travados até serem
-    /// medidos nesta linha de placas. `Custom` identifica ajustes manuais, sem ser um perfil selecionável.
+    /// Acontese AMD Legacy: apenas os perfis calibrados da RX 580 ficam destravados. Os demais seguem travados até
+    /// serem medidos nesta linha de placas. `Custom` identifica ajustes manuais, sem ser um perfil selecionável.
     pub fn liberado(self) -> bool {
-        self == Perfil::Rx580
+        matches!(self, Perfil::Rx580Desempenho | Perfil::Rx580Qualidade)
     }
 
-    /// O perfil que vale de fato: um travado vira o da RX 580.
+    /// O perfil que vale de fato: um travado vira o perfil RX 580 Desempenho.
     pub fn efetivo(self) -> Perfil {
-        if self.liberado() { self } else { Perfil::Rx580 }
+        if self.liberado() { self } else { Perfil::Rx580Desempenho }
     }
 
     pub fn id(self) -> &'static str {
         match self {
-            Perfil::Rx580 => "rx580",
+            Perfil::Rx580Desempenho => "rx580_o3_desempenho",
+            Perfil::Rx580Qualidade => "rx580_o2_qualidade",
             Perfil::Vram8 => "vram8",
             Perfil::Vram12 => "vram12",
             Perfil::Vram16 => "vram16",
@@ -50,7 +54,8 @@ impl Perfil {
 
     pub fn from_id(id: &str) -> Self {
         match id {
-            "rx580" => Perfil::Rx580,
+            "rx580_o3_desempenho" | "rx580" => Perfil::Rx580Desempenho,
+            "rx580_o2_qualidade" => Perfil::Rx580Qualidade,
             "vram8" => Perfil::Vram8,
             "vram12" => Perfil::Vram12,
             "vram16" => Perfil::Vram16,
@@ -61,7 +66,8 @@ impl Perfil {
 
     pub fn titulo(self) -> &'static str {
         match self {
-            Perfil::Rx580 => "RX 580 (testado)",
+            Perfil::Rx580Desempenho => "Onda 3 RX 580 Desempenho",
+            Perfil::Rx580Qualidade => "Onda 2 RX 580 Qualidade",
             Perfil::Vram8 => "8 GB VRAM / 16 GB RAM",
             Perfil::Vram12 => "12 GB VRAM (Equilibrado)",
             Perfil::Vram16 => "16 GB+ Series X (Qualidade)",
@@ -72,7 +78,8 @@ impl Perfil {
 
     pub fn descricao(self) -> &'static str {
         match self {
-            Perfil::Rx580 => "O ajuste medido na RX 580: Series S, 1280x720, FSR Desempenho (render 656x368), texturas dois níveis abaixo e luz, sombra do sol e água em médio ou alto",
+            Perfil::Rx580Desempenho => "Foco em FPS na RX 580: Series S, 1280x720, DittoSR Ultra Desempenho (render 432x240), barreira otimizada e 1 cascata de sombra",
+            Perfil::Rx580Qualidade => "Foco em nitidez na RX 580: Series S, 1280x720, DittoSR Desempenho (render 656x368), luz e sombra equilibradas e textura média/baixa",
             Perfil::Vram8 => "Para placas de 8 GB: Series S em 1080p, texturas um nível abaixo e DLSS/FSR em Desempenho",
             Perfil::Vram12 => "Para placas de 12 GB: Series X em 1080p com DLSS/FSR em Desempenho",
             Perfil::Vram16 => "Para 16 GB ou mais: Series X em 1440p, DLSS/FSR em Qualidade e Frame Gen 2x",
@@ -84,7 +91,8 @@ impl Perfil {
     /// O nome curto, para os botões de perfil da tela inicial.
     pub fn titulo_curto(self) -> &'static str {
         match self {
-            Perfil::Rx580 => "RX 580",
+            Perfil::Rx580Desempenho => "Onda 3 RX 580",
+            Perfil::Rx580Qualidade => "Onda 2 RX 580",
             Perfil::Vram8 => "Leve",
             Perfil::Vram12 => "Equilibrado",
             Perfil::Vram16 => "Qualidade",
@@ -96,7 +104,8 @@ impl Perfil {
     /// A linha de baixo do botão de perfil (para quem é).
     pub fn sub(self) -> &'static str {
         match self {
-            Perfil::Rx580 => "testado",
+            Perfil::Rx580Desempenho => "desempenho",
+            Perfil::Rx580Qualidade => "qualidade",
             Perfil::Vram8 => "8 GB",
             Perfil::Vram12 => "12 GB",
             Perfil::Vram16 => "16 GB+",
@@ -107,24 +116,25 @@ impl Perfil {
 }
 
 pub fn aplicar(cfg: &mut Launcher, perfil: Perfil, hw: Option<&HardwareInfo>) {
-    // Acontese AMD Legacy: perfis travados não se aplicam; vale o da RX 580.
+    // Acontese AMD Legacy: perfis travados não se aplicam; vale o perfil RX 580 Desempenho.
     let perfil = perfil.efetivo();
     cfg.perfil = perfil.id().to_owned();
     let is_nvidia = hw.is_some_and(|h| h.vendor == GpuVendor::Nvidia);
     let need_cvv = hw.is_some_and(|h| h.vendor == GpuVendor::Nvidia && !h.gpu_upload_suportado);
     match perfil {
-        Perfil::Rx580 => {
-            // O ajuste validado na RX 580 2048SP 8 GB (dez/2026): 1280x720 com o upscaler em desempenho (render
-            // 656x368; a tela branca desse modo foi corrigida no motor, ver render_size em larp-gpu dlss.rs).
+        Perfil::Rx580Desempenho | Perfil::Rx580Qualidade => {
+            // Perfis validados na RX 580 2048SP 8 GB (Onda 3 Desempenho e Onda 2 Qualidade).
+            let ultra_perf = perfil == Perfil::Rx580Desempenho;
             cfg.console = "series-s".to_owned();
             cfg.resolution = "1280x720".to_owned();
             cfg.stream_budget = "default".to_owned();
             cfg.frame_rate = "30".to_owned();
-            cfg.upscaler = "fsr".to_owned();
-            cfg.upscaler_mode = "performance".to_owned();
+            cfg.upscaler = "dittosr".to_owned();
+            cfg.upscaler_mode = if ultra_perf { "ultra performance" } else { "performance" }.to_owned();
             cfg.upscaler_sharpening = "off".to_owned();
             cfg.texture_detail = "2 levels down".to_owned();
             cfg.frame_generation = "off".to_owned();
+            cfg.frame_generator = "mvfg".to_owned();
             cfg.motion_blur = "off".to_owned();
             cfg.reflex = "off".to_owned();
             cfg.exposure = 0.5;
@@ -254,15 +264,22 @@ const RX580_JOGO: &[(&str, &str)] = &[
 mod tests {
     use super::*;
 
-    /// Acontese AMD Legacy: qualquer perfil travado aplicado vira o da RX 580.
+    /// Acontese AMD Legacy: perfis RX 580 liberados; qualquer perfil travado vira o RX 580 Desempenho.
     #[test]
-    fn so_o_perfil_rx580_esta_liberado() {
+    fn apenas_os_dois_perfis_rx580_estao_liberados() {
         for p in Perfil::ALL {
             let mut cfg = Launcher::default();
             aplicar(&mut cfg, p, None);
-            assert_eq!(p.liberado(), p == Perfil::Rx580, "{p:?}");
-            assert_eq!(cfg.perfil, "rx580", "{p:?}");
-            assert_eq!(cfg.upscaler_mode, "performance", "{p:?}");
+            let esperado_liberado = matches!(p, Perfil::Rx580Desempenho | Perfil::Rx580Qualidade);
+            assert_eq!(p.liberado(), esperado_liberado, "{p:?}");
+            if p == Perfil::Rx580Qualidade {
+                assert_eq!(cfg.perfil, "rx580_o2_qualidade", "{p:?}");
+                assert_eq!(cfg.upscaler_mode, "performance", "{p:?}");
+            } else {
+                assert_eq!(cfg.perfil, "rx580_o3_desempenho", "{p:?}");
+                assert_eq!(cfg.upscaler_mode, "ultra performance", "{p:?}");
+            }
+            assert_eq!(cfg.upscaler, "dittosr", "{p:?}");
         }
     }
 }
