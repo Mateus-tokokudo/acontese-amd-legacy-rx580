@@ -77,8 +77,8 @@ impl HardwareInfo {
     }
 
     pub fn perfil_recomendado(&self) -> &'static str {
-        // Acontese AMD Legacy: perfil RX 580 Desempenho (Onda 3) é o padrão recomendado.
-        "rx580_o3_desempenho"
+        // Acontese AMD Legacy: o perfil RX 580 Qualidade (1080p) é o padrão recomendado.
+        "rx580_qualidade_1080p"
     }
 }
 

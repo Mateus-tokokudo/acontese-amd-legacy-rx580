@@ -4,6 +4,7 @@
 //! Uso:
 //! - Sem argumentos: abre a interface gráfica (ou o Assistente de Primeiros Passos).
 //! - `--play`: inicia o jogo diretamente com as configurações salvas.
+//! - `--criar-exe-direto <destino>`: grava um executável que abre o jogo direto por este lançador.
 //! - `--gerar-chave <pasta>` / `--assinar <zip> <priv.bin>` / `--conferir <zip>`:
 //!   ferramentas de assinatura ECDSA P-256 para Releases do GitHub.
 
@@ -31,9 +32,73 @@ use std::path::Path;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let cfg = config::Launcher::load();
+    if !args.iter().any(|a| {
+        matches!(
+            a.as_str(),
+            "--abrir-launcher" | "--gerar-chave" | "--assinar" | "--conferir" | "--criar-exe-direto"
+        )
+    }) && let Ok(atual) = std::env::current_exe()
+        && let Some(alvo) = icone::ler_alvo_exe_direto(&atual)
+    {
+        if !alvo.is_file() {
+            message_box(&format!(
+                "Não achei o launcher original em:\n{}\n\nAbra o Acontese AMD Legacy e gere o executável direto novamente.",
+                alvo.display()
+            ));
+            std::process::exit(1);
+        }
+        let mut cmd = std::process::Command::new(&alvo);
+        if let Some(dir) = alvo.parent() {
+            cmd.current_dir(dir);
+        }
+        if args.iter().any(|a| a == "--simular") {
+            cmd.args(&args[1..]);
+            match cmd.status() {
+                Ok(st) => std::process::exit(st.code().unwrap_or(1)),
+                Err(e) => {
+                    message_box(&format!("Não deu para executar {}: {e}", alvo.display()));
+                    std::process::exit(1);
+                }
+            }
+        }
+        cmd.arg("--play");
+        for a in &args[1..] {
+            if a != "--play" {
+                cmd.arg(a);
+            }
+        }
+        if let Err(e) = cmd.spawn() {
+            message_box(&format!("Não deu para iniciar {}: {e}", alvo.display()));
+            std::process::exit(1);
+        }
+        return;
+    }
 
-    if args.iter().any(|a| a == "--play") {
+    let mut cfg = config::Launcher::load();
+    let so_simular = args.iter().any(|a| a == "--simular");
+    let preparado = setup::preparar_primeiro_uso(&mut cfg);
+    let jogar = args.iter().any(|a| a == "--play");
+    let abre_janela = !args.iter().skip(1).any(|a| {
+        matches!(a.as_str(), "--play" | "--simular" | "--gerar-chave" | "--assinar" | "--conferir" | "--criar-exe-direto")
+    });
+    if (jogar || abre_janela)
+        && !so_simular
+        && let Err(e) = config::Launcher::conferir_gravacao()
+    {
+        message_box(&e);
+        if jogar {
+            std::process::exit(1);
+        }
+    }
+    if (preparado || cfg.perfil_migrado) && (jogar || abre_janela) && !so_simular {
+        let _ = cfg.save();
+        // Grava o perfil novo nos .ini antes que a interface leia os da última partida.
+        if cfg.perfil_migrado {
+            let _ = larp_cfg::sincronizar_para_larp(&cfg);
+        }
+    }
+
+    if jogar {
         let vendor = hardware::detectar(&cfg.engine_path(), &cfg.logs_path()).vendor;
         if let Err(e) = launch::play(&cfg, vendor) {
             message_box(&e);
@@ -50,7 +115,9 @@ fn main() {
         // numa pasta de dados de cópia.
         if args.iter().any(|a| a == "--gravar-ini") {
             let mut c = cfg.clone();
-            larp_cfg::importar_de_settings(&mut c);
+            if !c.perfil_migrado {
+                larp_cfg::importar_de_settings(&mut c);
+            }
             if let Err(e) = larp_cfg::sincronizar_para_larp(&c) {
                 let _ = std::fs::write(&saida, format!("ERRO gravando ini: {e}\r\n"));
                 return;
@@ -101,6 +168,20 @@ fn main() {
             Ok(()) => std::process::exit(0),
             Err(e) => {
                 let _ = std::fs::write(format!("{zip}.sig.erro.txt"), e);
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if let Some(i) = args.iter().position(|a| a == "--criar-exe-direto") {
+        let Some(destino) = args.get(i + 1) else {
+            std::process::exit(2);
+        };
+        let exe = std::env::current_exe().unwrap_or_else(|_| config::exe_dir().join(config::NOME_EXE));
+        match icone::criar_exe_direto(&exe, Path::new(destino)) {
+            Ok(_) => std::process::exit(0),
+            Err(e) => {
+                message_box(&e);
                 std::process::exit(1);
             }
         }

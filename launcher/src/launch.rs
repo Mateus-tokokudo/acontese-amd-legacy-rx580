@@ -94,6 +94,7 @@ pub fn env_vars_para_execucao(
 
     push("LARP_GAME_DIR", cfg.game_dir.clone());
     push("LARP_CACHE_DIR", cache_dir.to_string_lossy().into_owned());
+    push("VKD3D_SHADER_CACHE_PATH", cache_dir.to_string_lossy().into_owned());
     push("LARP_DATA_DIR", data_dir.to_string_lossy().into_owned());
 
     push("LARP_FG_BACKEND", cfg.fg_backend.clone());
@@ -127,7 +128,7 @@ pub fn env_vars_para_execucao(
         }
     }
 
-    let shared_engine_dir = crate::config::exe_dir().join("engine");
+    let shared_engine_dir = crate::config::base_dir().join("engine");
     let dlss_dir = if engine_dir.join("dlss").is_dir() {
         engine_dir.join("dlss")
     } else {
@@ -170,7 +171,7 @@ pub fn env_vars_para_execucao(
     if cfg.dred_enabled {
         push("LARP_D3D12_DRED", "1".to_owned());
     }
-    if cfg.perfil == "rx580_o3_desempenho" {
+    if matches!(cfg.perfil.as_str(), "rx580_o3_desempenho" | "rx580_qualidade_1080p") {
         push("LARP_BARRIER_ACCESS", "1".to_owned());
     }
     if cfg.telemetry_enabled {
@@ -181,7 +182,7 @@ pub fn env_vars_para_execucao(
 
     // acontese-amdlegacy: variáveis do motor para a RX 580 (o ambiente medido), lidas de
     // rx580_env.txt ao lado do launcher. Vêm por último: vencem as de cima.
-    vars.extend(env_rx580(&crate::config::exe_dir().join(ARQ_ENV_RX580), logs_dir));
+    vars.extend(env_rx580(&crate::config::base_dir().join(ARQ_ENV_RX580), logs_dir));
     // Compatibilidade com motores antigos escolhidos manualmente.
     vars.extend([
         ("LARP_NO_MODS".to_owned(), "1".to_owned()),
@@ -191,14 +192,18 @@ pub fn env_vars_para_execucao(
     vars
 }
 
-/// Arquivo com as variáveis extras do motor (`CHAVE=valor` por linha, `#` comenta). Só `LARP_`, `VKD3D_` e `DXVK_`;
+/// Desligam as camadas Vulkan do OBS e do RTSS só no processo do jogo.
+const CAMADAS_DESLIGAVEIS: [&str; 2] = ["DISABLE_VULKAN_OBS_CAPTURE", "DISABLE_RTSS_LAYER"];
+
+/// Arquivo com as variáveis extras do motor (`CHAVE=valor` por linha, `#` comenta). Só `LARP_`, `VKD3D_`, `DXVK_` e
+/// as duas de [`CAMADAS_DESLIGAVEIS`];
 /// `{logs}` vira a pasta de logs e `{launcher}` a pasta do launcher.
 pub const ARQ_ENV_RX580: &str = "rx580_env.txt";
 
 pub fn env_rx580(arquivo: &Path, logs_dir: &Path) -> Vec<(String, String)> {
     let Ok(texto) = std::fs::read_to_string(arquivo) else { return Vec::new() };
     let logs = logs_dir.to_string_lossy();
-    let base = crate::config::exe_dir();
+    let base = crate::config::base_dir();
     let base = base.to_string_lossy();
     let mut out = Vec::new();
     for linha in texto.lines() {
@@ -208,8 +213,9 @@ pub fn env_rx580(arquivo: &Path, logs_dir: &Path) -> Vec<(String, String)> {
         }
         let Some((k, v)) = linha.split_once('=') else { continue };
         let k = k.trim();
-        let valido = ["LARP_", "VKD3D_", "DXVK_"].iter().any(|p| k.starts_with(p))
-            && k.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+        let valido = CAMADAS_DESLIGAVEIS.contains(&k)
+            || ["LARP_", "VKD3D_", "DXVK_"].iter().any(|p| k.starts_with(p))
+                && k.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
         if !valido || matches!(k, "LARP_NO_MODS" | "LARP_TRAINER") {
             continue;
         }
@@ -223,7 +229,7 @@ pub fn env_rx580(arquivo: &Path, logs_dir: &Path) -> Vec<(String, String)> {
 /// DLLs de proxy liberadas ao lado do motor só se o SHA-256 estiver em motor_confiavel.txt (`<sha256> <nome>`), que
 /// o deploy do acontese-amdlegacy gera para as DLLs que ele mesmo compilou (vkd3d-proton e DXVK).
 fn proxy_confiavel(dll: &Path) -> bool {
-    let lista = crate::config::exe_dir().join("motor_confiavel.txt");
+    let lista = crate::config::base_dir().join("motor_confiavel.txt");
     let Ok(texto) = std::fs::read_to_string(lista) else { return false };
     let Ok(sha) = nvidia::sha256_file(dll) else { return false };
     let nome = dll.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
@@ -277,7 +283,7 @@ fn confirmar_avisos(avisos: &[String]) -> bool {
         IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
     };
     let texto = format!(
-        "Antes de abrir, na RX 580:\n\n• {}\n\nOs perfis \"Onda 3 RX 580 Desempenho\" e \"Onda 2 RX 580 Qualidade\" na tela inicial voltam aos ajustes validados.\n\nAbrir mesmo assim?",
+        "Antes de abrir, na RX 580:\n\n• {}\n\nOs perfis \"RX 580 Qualidade (1080p)\" e \"RX 580 Desempenho (720p)\" na tela inicial voltam aos ajustes validados.\n\nAbrir mesmo assim?",
         avisos.join("\n\n• ")
     );
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
@@ -361,7 +367,7 @@ pub fn play_ou_simular(cfg: &Launcher, vendor: crate::hardware::GpuVendor, simul
             engine.display(),
             game_exe.display(),
             if cfg.skip_intro { " -skipToIIS" } else { "" },
-            crate::config::exe_dir().display()
+            crate::config::base_dir().display()
         );
         plano.push_str(&format!("settings.ini: {}\r\n", settings.display()));
         for a in avisos_rx580(cfg, vendor) {
@@ -391,7 +397,7 @@ pub fn play_ou_simular(cfg: &Launcher, vendor: crate::hardware::GpuVendor, simul
         .map_err(|e| format!("erro clonando handle do log: {e}"))?;
 
     let mut cmd = Command::new(&engine);
-    cmd.current_dir(crate::config::exe_dir())
+    cmd.current_dir(crate::config::base_dir())
         .arg("run")
         .arg(&game_exe)
         .arg("--execute")
@@ -422,7 +428,7 @@ pub fn play_ou_simular(cfg: &Launcher, vendor: crate::hardware::GpuVendor, simul
 
     // acontese-amdlegacy: a vigia (guarda de RAM, monitor, detector de tela branca e cópia dos logs numa pasta por
     // rodada) entra junto, se vigia_lancador.ps1 estiver ao lado do launcher.
-    let vigia = crate::config::exe_dir().join("vigia_lancador.ps1");
+    let vigia = crate::config::base_dir().join("vigia_lancador.ps1");
     if vigia.is_file() {
         let _ = Command::new("powershell.exe")
             .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
@@ -476,7 +482,8 @@ mod tests {
             let mut cfg = Launcher::default();
             crate::profiles::aplicar(&mut cfg, p, None);
             assert!(avisos_rx580(&cfg, crate::hardware::GpuVendor::Amd).is_empty(), "{p:?}");
-            assert_eq!(cfg.game_extras.get("people_texture_limit").map(String::as_str), Some("low"));
+            let gente = if p == crate::profiles::Perfil::Rx580Qualidade { "high" } else { "low" };
+            assert_eq!(cfg.game_extras.get("people_texture_limit").map(String::as_str), Some(gente));
         }
     }
 

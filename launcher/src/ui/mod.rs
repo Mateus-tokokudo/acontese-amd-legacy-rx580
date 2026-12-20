@@ -137,6 +137,7 @@ pub enum Acao {
     InstalarAtualizacao,
     InstalarDeArquivo,
     CriarAtalhos,
+    CriarExeDireto,
     AbrirGuia,
     TrocarFundo,
     UsarFundoPadrao,
@@ -292,7 +293,9 @@ impl Estado {
     }
 
     fn salvar_cfg(&mut self) {
-        let _ = self.cfg.save();
+        if let Err(e) = self.cfg.save() {
+            self.avisar(false, e);
+        }
         let _ = larp_cfg::sincronizar_para_larp(&self.cfg);
         *trava(&self.s.cfg) = self.cfg.clone();
         self.s.refresh_foto.store(true, Ordering::Relaxed);
@@ -306,6 +309,7 @@ enum Modal {
     Capa,
     PluginNeural,
     PacoteZip,
+    ExeDireto,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -358,12 +362,6 @@ pub fn run(mut cfg: Launcher, atualizado: Option<String>) {
 
     // Sincroniza eventuais alterações feitas no menu F10 dentro do jogo
     larp_cfg::importar_de_settings(&mut cfg);
-    if cfg.game_dir.trim().is_empty()
-        && let Some(det) = setup::descobrir_pasta_jogo()
-    {
-        cfg.game_dir = det.to_string_lossy().into_owned();
-        let _ = cfg.save();
-    }
 
     let pasta_ok = setup::validar_pasta_jogo(&cfg.game_dir).ok();
     let wizard_ativo = !cfg.wizard_done || !pasta_ok;
@@ -765,6 +763,25 @@ fn modal(hwnd: HWND, m: Modal) {
                 });
             }
         }
+        Modal::ExeDireto => {
+            if let Some(destino) = dialog::save_file(
+                dono,
+                "Salvar executável de início direto",
+                "Jogar-Direto.exe",
+                "exe",
+                "Executável Windows",
+                "*.exe",
+            ) {
+                com_app(|a| {
+                    a.est.salvar_cfg();
+                    let exe = std::env::current_exe().unwrap_or_else(|_| config::exe_dir().join(config::NOME_EXE));
+                    match icone::criar_exe_direto(&exe, Path::new(&destino)) {
+                        Ok(salvo) => a.est.avisar(true, format!("Executável direto criado em {}", salvo.display())),
+                        Err(e) => a.est.avisar(false, e),
+                    }
+                });
+            }
+        }
     }
 }
 
@@ -1053,6 +1070,7 @@ impl App {
             Acao::EscolherCapa => return Some(Modal::Capa),
             Acao::EscolherPluginNeural => return Some(Modal::PluginNeural),
             Acao::InstalarDeArquivo => return Some(Modal::PacoteZip),
+            Acao::CriarExeDireto => return Some(Modal::ExeDireto),
             Acao::AplicarPerfil(p) => {
                 profiles::aplicar(&mut self.est.cfg, p, Some(&self.est.foto.hw));
                 self.est.salvar_cfg();
@@ -1159,7 +1177,7 @@ impl App {
                 }
             }
             Acao::AbrirGuia => {
-                let guia = config::exe_dir().join("docs").join("primeiros-passos.md");
+                let guia = config::base_dir().join("docs").join("configuracao.md");
                 if guia.is_file() {
                     abrir_externo(&guia.to_string_lossy());
                 } else {
@@ -1448,7 +1466,7 @@ fn fotografar(cfg: &Launcher, com_hw: bool, hw_prev: Option<&HardwareInfo>) -> F
     };
     let engine = cfg.engine_path_for(hw.vendor);
     let engine_dir = cfg.engine_dir_for(hw.vendor);
-    let shared_dir = config::exe_dir().join("engine");
+    let shared_dir = config::base_dir().join("engine");
     let dlss_dir = if engine_dir.join("dlss").is_dir() { engine_dir.join("dlss") } else { shared_dir.join("dlss") };
     let d3d12_dir = if engine_dir.join("D3D12").is_dir() { engine_dir.join("D3D12") } else { shared_dir.join("D3D12") };
     let fundos = listar_fundos(cfg);
@@ -1474,7 +1492,7 @@ fn fotografar(cfg: &Launcher, com_hw: bool, hw_prev: Option<&HardwareInfo>) -> F
 
 /// A pasta onde o usuário pode colocar wallpapers e prints para o fundo do launcher.
 pub fn pasta_fundos() -> PathBuf {
-    config::exe_dir().join("fundos")
+    config::base_dir().join("fundos")
 }
 
 /// A imagem fixa escolhida pelo usuário ou as imagens da pasta de fundos.
@@ -1587,7 +1605,7 @@ fn iniciar_corrigir_tudo(s: Arc<Comum>, cfg: Launcher, hw: HardwareInfo) {
             }
         }
 
-        let shared_d3d12 = config::exe_dir().join("engine").join("D3D12");
+        let shared_d3d12 = config::base_dir().join("engine").join("D3D12");
         let d3d12_dir = engine_dir.join("D3D12");
         if nvidia::check_d3d12(&d3d12_dir).is_err() && nvidia::check_d3d12(&shared_d3d12).is_err() {
             set_tarefa(&s, "Corrigindo Tudo (4/4)", "Baixando Microsoft D3D12 Agility SDK…", Some(0.8), false);

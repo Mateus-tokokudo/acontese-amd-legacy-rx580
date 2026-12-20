@@ -33,6 +33,18 @@ pub struct VersaoNotas {
 
 pub const HISTORICO: &[VersaoNotas] = &[
     VersaoNotas {
+        versao: "v0.3.0",
+        data: "19/12/2026",
+        titulo: "AMD Legacy: RX 580 em 1080p",
+        itens: &[
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Perfil RX 580 Qualidade (1080p), agora o padrão: 1920x1080 com DittoSR Balanced." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Extraia o ZIP na pasta do jogo e abra: o lançador acha o jogo e o motor sozinho." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Executável de início direto, em Configurações > Atalhos." },
+            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Motor com shaders mais leves na RX 580 e preparo de shaders com o mesmo ambiente do jogo." },
+            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Saves, cache e logs numa pasta só do lançador (AconteseAMDLegacy)." },
+        ],
+    },
+    VersaoNotas {
         versao: "v1.3.0",
         data: "08/12/2026",
         titulo: "Auto-detecção NVIDIA/AMD e motor LarpCity v1.2.4",

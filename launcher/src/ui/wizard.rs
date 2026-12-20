@@ -274,7 +274,7 @@ fn etapa_componentes(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alvos: &mu
             Err(_) => item(gfx, est, alvos, x, y, w, NivelSaude::Aviso, "DLSS e Frame Gen ainda não baixados", Some(("Baixar DLSS", Acao::BaixarNvidia))),
         };
     } else {
-        y = item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Placa não-NVIDIA detectada: use FSR 3.1 sem precisar de DLSS", None);
+        y = item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Placa não-NVIDIA detectada: DittoSR e FSR já vêm no pacote, sem precisar de DLSS", None);
     }
     let _ = match (&f.agility_msg, f.hw.is_windows_10()) {
         (Ok(()), _) => item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Agility SDK da Microsoft instalado", None),

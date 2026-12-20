@@ -23,6 +23,7 @@ pub fn detectar_saves_legados(data_atual: &Path, game_dir: &str) -> Vec<FonteSav
         exe_dir.join("dados").join(&titulo),
         exe_dir.join("saves"),
         exe_dir.join("data").join(&titulo),
+        crate::config::base_dir().join("data").join(&titulo),
     ];
     if !game_dir.trim().is_empty() {
         let g = Path::new(game_dir);

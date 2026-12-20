@@ -12,7 +12,7 @@ use crate::config::Launcher;
 use crate::ui::opcoes;
 
 pub fn options_ini_path() -> PathBuf {
-    crate::config::exe_dir().join("options.ini")
+    crate::config::base_dir().join("options.ini")
 }
 
 pub fn settings_ini_path(cfg: &Launcher) -> Option<PathBuf> {
@@ -22,7 +22,7 @@ pub fn settings_ini_path(cfg: &Launcher) -> Option<PathBuf> {
 }
 
 pub fn controls_ini_path(cfg: &Launcher) -> PathBuf {
-    let next_to_launcher = crate::config::exe_dir().join("controls.ini");
+    let next_to_launcher = crate::config::base_dir().join("controls.ini");
     if next_to_launcher.is_file() {
         return next_to_launcher;
     }

@@ -7,9 +7,9 @@ use crate::hardware::{GpuVendor, HardwareInfo};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Perfil {
-    /// Onda 3 RX 580 Desempenho: maior fluidez medida na RX 580 (DittoSR Ultra Desempenho + barreiras otimizadas).
+    /// RX 580 Desempenho (720p): DittoSR Ultra Desempenho.
     Rx580Desempenho,
-    /// Onda 2 RX 580 Qualidade: equilíbrio visual medido na RX 580 (DittoSR Desempenho, render 656x368).
+    /// RX 580 Qualidade (1080p): DittoSR Balanced, render 1120x624. O perfil em uso na placa de referência.
     Rx580Qualidade,
     Vram8,
     Vram12,
@@ -20,8 +20,8 @@ pub enum Perfil {
 
 impl Perfil {
     pub const ALL: [Perfil; 7] = [
-        Perfil::Rx580Desempenho,
         Perfil::Rx580Qualidade,
+        Perfil::Rx580Desempenho,
         Perfil::Vram8,
         Perfil::Vram12,
         Perfil::Vram16,
@@ -35,15 +35,15 @@ impl Perfil {
         matches!(self, Perfil::Rx580Desempenho | Perfil::Rx580Qualidade)
     }
 
-    /// O perfil que vale de fato: um travado vira o perfil RX 580 Desempenho.
+    /// O perfil que vale de fato: um travado vira o perfil RX 580 Qualidade.
     pub fn efetivo(self) -> Perfil {
-        if self.liberado() { self } else { Perfil::Rx580Desempenho }
+        if self.liberado() { self } else { Perfil::Rx580Qualidade }
     }
 
     pub fn id(self) -> &'static str {
         match self {
             Perfil::Rx580Desempenho => "rx580_o3_desempenho",
-            Perfil::Rx580Qualidade => "rx580_o2_qualidade",
+            Perfil::Rx580Qualidade => "rx580_qualidade_1080p",
             Perfil::Vram8 => "vram8",
             Perfil::Vram12 => "vram12",
             Perfil::Vram16 => "vram16",
@@ -54,8 +54,8 @@ impl Perfil {
 
     pub fn from_id(id: &str) -> Self {
         match id {
-            "rx580_o3_desempenho" | "rx580" => Perfil::Rx580Desempenho,
-            "rx580_o2_qualidade" => Perfil::Rx580Qualidade,
+            "rx580_o3_desempenho" => Perfil::Rx580Desempenho,
+            "rx580_qualidade_1080p" | "rx580_o2_qualidade" | "rx580" => Perfil::Rx580Qualidade,
             "vram8" => Perfil::Vram8,
             "vram12" => Perfil::Vram12,
             "vram16" => Perfil::Vram16,
@@ -66,8 +66,8 @@ impl Perfil {
 
     pub fn titulo(self) -> &'static str {
         match self {
-            Perfil::Rx580Desempenho => "Onda 3 RX 580 Desempenho",
-            Perfil::Rx580Qualidade => "Onda 2 RX 580 Qualidade",
+            Perfil::Rx580Desempenho => "RX 580 Desempenho (720p)",
+            Perfil::Rx580Qualidade => "RX 580 Qualidade (1080p)",
             Perfil::Vram8 => "8 GB VRAM / 16 GB RAM",
             Perfil::Vram12 => "12 GB VRAM (Equilibrado)",
             Perfil::Vram16 => "16 GB+ Series X (Qualidade)",
@@ -78,8 +78,8 @@ impl Perfil {
 
     pub fn descricao(self) -> &'static str {
         match self {
-            Perfil::Rx580Desempenho => "Foco em FPS na RX 580: Series S, 1280x720, DittoSR Ultra Desempenho (render 432x240), barreira otimizada e 1 cascata de sombra",
-            Perfil::Rx580Qualidade => "Foco em nitidez na RX 580: Series S, 1280x720, DittoSR Desempenho (render 656x368), luz e sombra equilibradas e textura média/baixa",
+            Perfil::Rx580Desempenho => "Foco em FPS na RX 580: Series S, 1280x720, DittoSR Ultra Desempenho (render 432x240), barreira otimizada e 1 cascata de sombra. Não remedido com o motor da 0.3.0",
+            Perfil::Rx580Qualidade => "O perfil em uso na placa de referência: Series S, 1920x1080, DittoSR Balanced (render 1120x624), reflexos RT nível 6, streaming de 3000 MB e 1 cascata de sombra",
             Perfil::Vram8 => "Para placas de 8 GB: Series S em 1080p, texturas um nível abaixo e DLSS/FSR em Desempenho",
             Perfil::Vram12 => "Para placas de 12 GB: Series X em 1080p com DLSS/FSR em Desempenho",
             Perfil::Vram16 => "Para 16 GB ou mais: Series X em 1440p, DLSS/FSR em Qualidade e Frame Gen 2x",
@@ -91,8 +91,8 @@ impl Perfil {
     /// O nome curto, para os botões de perfil da tela inicial.
     pub fn titulo_curto(self) -> &'static str {
         match self {
-            Perfil::Rx580Desempenho => "Onda 3 RX 580",
-            Perfil::Rx580Qualidade => "Onda 2 RX 580",
+            Perfil::Rx580Desempenho => "RX 580 Desempenho",
+            Perfil::Rx580Qualidade => "RX 580 Qualidade",
             Perfil::Vram8 => "Leve",
             Perfil::Vram12 => "Equilibrado",
             Perfil::Vram16 => "Qualidade",
@@ -104,8 +104,8 @@ impl Perfil {
     /// A linha de baixo do botão de perfil (para quem é).
     pub fn sub(self) -> &'static str {
         match self {
-            Perfil::Rx580Desempenho => "desempenho",
-            Perfil::Rx580Qualidade => "qualidade",
+            Perfil::Rx580Desempenho => "720p",
+            Perfil::Rx580Qualidade => "1080p, padrão",
             Perfil::Vram8 => "8 GB",
             Perfil::Vram12 => "12 GB",
             Perfil::Vram16 => "16 GB+",
@@ -116,21 +116,45 @@ impl Perfil {
 }
 
 pub fn aplicar(cfg: &mut Launcher, perfil: Perfil, hw: Option<&HardwareInfo>) {
-    // Acontese AMD Legacy: perfis travados não se aplicam; vale o perfil RX 580 Desempenho.
+    // Acontese AMD Legacy: perfis travados não se aplicam; vale o perfil RX 580 Qualidade.
     let perfil = perfil.efetivo();
     cfg.perfil = perfil.id().to_owned();
     let is_nvidia = hw.is_some_and(|h| h.vendor == GpuVendor::Nvidia);
     let need_cvv = hw.is_some_and(|h| h.vendor == GpuVendor::Nvidia && !h.gpu_upload_suportado);
     match perfil {
-        Perfil::Rx580Desempenho | Perfil::Rx580Qualidade => {
-            // Perfis validados na RX 580 2048SP 8 GB (Onda 3 Desempenho e Onda 2 Qualidade).
-            let ultra_perf = perfil == Perfil::Rx580Desempenho;
+        Perfil::Rx580Qualidade => {
+            // O perfil em uso na RX 580 2048SP 8 GB: 1080p Balanced (render 1120x624), RT nível 6, streaming de 3000 MB.
+            cfg.console = "series-s".to_owned();
+            cfg.resolution = "1920x1080".to_owned();
+            cfg.stream_budget = "3000".to_owned();
+            cfg.frame_rate = "30".to_owned();
+            cfg.upscaler = "dittosr".to_owned();
+            cfg.upscaler_mode = "balanced".to_owned();
+            cfg.upscaler_sharpening = "off".to_owned();
+            cfg.texture_detail = "2 levels down".to_owned();
+            cfg.frame_generation = "off".to_owned();
+            cfg.frame_generator = "mvfg".to_owned();
+            cfg.fg_backend = "streamline".to_owned();
+            cfg.fg_hudless = true;
+            cfg.motion_blur = "off".to_owned();
+            cfg.reflex = "off".to_owned();
+            cfg.exposure = 0.5;
+            cfg.pipeline_wait_ms = 20;
+            cfg.preload_threads = "8".to_owned();
+            cfg.nvapi_cvv = false;
+            cfg.game_extras.clear();
+            for (k, v) in RX580_QUALIDADE_JOGO {
+                cfg.game_extras.insert((*k).to_owned(), (*v).to_owned());
+            }
+        }
+        Perfil::Rx580Desempenho => {
+            // 720p Ultra Desempenho, calibrado na RX 580 2048SP 8 GB com o motor da 0.2.0.
             cfg.console = "series-s".to_owned();
             cfg.resolution = "1280x720".to_owned();
             cfg.stream_budget = "default".to_owned();
             cfg.frame_rate = "30".to_owned();
             cfg.upscaler = "dittosr".to_owned();
-            cfg.upscaler_mode = if ultra_perf { "ultra performance" } else { "performance" }.to_owned();
+            cfg.upscaler_mode = "ultra performance".to_owned();
             cfg.upscaler_sharpening = "off".to_owned();
             cfg.texture_detail = "2 levels down".to_owned();
             cfg.frame_generation = "off".to_owned();
@@ -260,11 +284,73 @@ const RX580_JOGO: &[(&str, &str)] = &[
     ("weapon_texture_limit", "low"),
 ];
 
+/// As 58 opções do jogo do perfil RX 580 Qualidade (1080p).
+const RX580_QUALIDADE_JOGO: &[(&str, &str)] = &[
+    ("directional_shadow_quality", "low"),
+    ("global_illumination_quality", "low"),
+    ("graphics_quality_preset", "0"),
+    ("lighting_quality", "medium"),
+    ("local_shadow_quality", "low"),
+    ("mirror_quality", "medium"),
+    ("particle_quality", "medium"),
+    ("reflection_quality", "low"),
+    ("subsurface_scatter_quality", "low"),
+    ("tessellation", "low"),
+    ("texture_quality", "medium"),
+    ("volumetrics_quality", "low"),
+    ("water_quality", "medium"),
+    ("alpha_transmission", "low"),
+    ("bvh_quality", "low"),
+    ("decal_quality", "medium"),
+    ("decoration_texture_shift", "0"),
+    ("deepsurface_quality", "medium"),
+    ("directional_screen_space_shadow_quality", "0"),
+    ("fur_display_quality", "low"),
+    ("grass_lod", "0.5"),
+    ("hair_gpu_memory_budget", "low"),
+    ("hair_simulation_quality", "low"),
+    ("object_detail_distance", "0.5"),
+    ("small_cull_threshold", "1"),
+    ("texture_streaming_quality", "low"),
+    ("people_texture_limit", "high"),
+    ("people_props_texture_limit", "high"),
+    ("pom_quality", "medium"),
+    ("rt_directional_shadows", "low"),
+    ("rt_local_shadows", "low"),
+    ("rt_lod_light_shadows", "off"),
+    ("rt_dynamic_shadows", "off"),
+    ("shadow_alpha_shadow_quality", "low"),
+    ("shadow_alpha_tinted_shadows", "off"),
+    ("shadow_grass_shadows", "low"),
+    ("shadow_long_shadows", "off"),
+    ("shadow_particle_shadows", "off"),
+    ("shadow_soft_shadows", "low"),
+    ("ssro_sample_count", "1"),
+    ("tree_quality", "low"),
+    ("tree_tessellation_enabled", "off"),
+    ("imposter_quality", "low"),
+    ("vehicle_texture_limit", "medium"),
+    ("vehicle_hd_count", "0"),
+    ("volumetrics_lighting_quality", "low"),
+    ("volumetrics_raymarch_resolution_unclamped", "off"),
+    ("water_lighting_quality", "low"),
+    ("water_reflection_res_x", "512"),
+    ("water_reflection_res_y", "256"),
+    ("water_reflection_ssr", "off"),
+    ("water_simulation_quality", "medium"),
+    ("water_surface_wave_sim_quality", "medium"),
+    ("water_tessellation_quality", "low"),
+    ("weapon_texture_limit", "medium"),
+    ("map_msaa", "off"),
+    ("timecycle_quality", "low"),
+    ("texture_distance_far_3", "default"),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Acontese AMD Legacy: perfis RX 580 liberados; qualquer perfil travado vira o RX 580 Desempenho.
+    /// Acontese AMD Legacy: perfis RX 580 liberados; qualquer perfil travado vira o RX 580 Qualidade.
     #[test]
     fn apenas_os_dois_perfis_rx580_estao_liberados() {
         for p in Perfil::ALL {
@@ -272,13 +358,15 @@ mod tests {
             aplicar(&mut cfg, p, None);
             let esperado_liberado = matches!(p, Perfil::Rx580Desempenho | Perfil::Rx580Qualidade);
             assert_eq!(p.liberado(), esperado_liberado, "{p:?}");
-            if p == Perfil::Rx580Qualidade {
-                assert_eq!(cfg.perfil, "rx580_o2_qualidade", "{p:?}");
-                assert_eq!(cfg.upscaler_mode, "performance", "{p:?}");
-            } else {
+            if p == Perfil::Rx580Desempenho {
                 assert_eq!(cfg.perfil, "rx580_o3_desempenho", "{p:?}");
                 assert_eq!(cfg.upscaler_mode, "ultra performance", "{p:?}");
+            } else {
+                assert_eq!(cfg.perfil, "rx580_qualidade_1080p", "{p:?}");
+                assert_eq!(cfg.upscaler_mode, "balanced", "{p:?}");
+                assert_eq!(cfg.resolution, "1920x1080", "{p:?}");
             }
+            assert_eq!(Perfil::from_id(&cfg.perfil).id(), cfg.perfil, "{p:?}");
             assert_eq!(cfg.upscaler, "dittosr", "{p:?}");
         }
     }

@@ -73,6 +73,29 @@ pub fn validar_pasta_jogo(dir: &str) -> PastaJogoStatus {
     PastaJogoStatus::Valida(root)
 }
 
+/// Abre pronto quando o pacote foi extraído na pasta do jogo: acha a instalação ao lado do lançador e, com o motor no
+/// lugar, dispensa o assistente. Uma pasta já escolhida só muda se não servir mais e o jogo estiver ao lado.
+pub fn preparar_primeiro_uso(cfg: &mut Launcher) -> bool {
+    if validar_pasta_jogo(&cfg.game_dir).ok() {
+        return false;
+    }
+    let exe_dir = crate::config::exe_dir();
+    let achada = if validar_pasta_jogo(&exe_dir.to_string_lossy()).ok() {
+        Some(exe_dir.clone())
+    } else if cfg.game_dir.trim().is_empty() {
+        descobrir_pasta_jogo()
+    } else {
+        None
+    };
+    let Some(pasta) = achada else { return false };
+    let ao_lado = pasta == exe_dir;
+    cfg.game_dir = pasta.to_string_lossy().into_owned();
+    if ao_lado && (Launcher::engine_amd_padrao().is_file() || Launcher::engine_nvidia_padrao().is_file()) {
+        cfg.wizard_done = true;
+    }
+    true
+}
+
 /// Procura automaticamente a pasta do jogo ao lado do launcher ou em locais comuns.
 pub fn descobrir_pasta_jogo() -> Option<PathBuf> {
     let exe_dir = crate::config::exe_dir();
@@ -206,6 +229,9 @@ pub fn executar_preload(
     }
     let _ = std::fs::create_dir_all(cfg.cache_path());
     let _ = std::fs::create_dir_all(cfg.data_path());
+    let _ = std::fs::create_dir_all(cfg.logs_path());
+    // As mesmas opções do Jogar: os pipelines dependem também da resolução e do upscaler.
+    crate::larp_cfg::sincronizar_para_larp(cfg)?;
 
     progress("Iniciando pré-compilação de shaders e pipelines…", None);
     let mut cmd = Command::new(&engine);
@@ -214,6 +240,15 @@ pub fn executar_preload(
         .arg("--execute")
         .arg("--console")
         .arg(if cfg.console == "series-s" { "series-s" } else { "series-x" })
+        // O mesmo ambiente do Jogar: as formas de shader fazem parte da chave do cache.
+        .current_dir(crate::config::base_dir())
+        .envs(crate::launch::env_vars_para_execucao(
+            cfg,
+            &cfg.engine_dir_for(vendor),
+            &cfg.cache_path(),
+            &cfg.data_path(),
+            &cfg.logs_path(),
+        ))
         .env("LARP_PRELOAD", "1")
         .env("LARP_PRELOAD_THREADS", &cfg.preload_threads)
         .env("LARP_CACHE_DIR", cfg.cache_path())
@@ -365,7 +400,7 @@ pub fn exportar_zip_logs(cfg: &Launcher, vendor: crate::hardware::GpuVendor) -> 
     }
     let out = Command::new(&engine)
         .arg("zip-logs")
-        .current_dir(crate::config::exe_dir())
+        .current_dir(crate::config::base_dir())
         .env("LARP_DATA_DIR", cfg.data_path())
         .env("LARP_CACHE_DIR", cfg.cache_path())
         .creation_flags(CREATE_NO_WINDOW)

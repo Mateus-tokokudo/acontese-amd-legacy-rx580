@@ -1,7 +1,13 @@
 # Pacotes Windows x64
 
-O pacote portátil de revisão interna inclui `AconteseAMDLegacy.exe`, o motor em `engine/amd/larp.exe`, os substitutos gráficos compilados a partir das fontes do motor e os avisos de licença. O pacote de fontes interno inclui o workspace do motor, o lançador e os scripts necessários ao build local. Ambos usam o sufixo `-uso-interno.zip`.
+Cada release tem três anexos:
 
-Extraia o pacote portátil em uma pasta própria. Selecione a instalação que contém `MicrosoftGame.Config` no lançador e escolha **Onda 3 RX 580 Desempenho** ou **Onda 2 RX 580 Qualidade**. O ZIP usa o caminho padrão do motor AMD. Dependências externas, como vkd3d-proton, DXVK e os componentes necessários do FSR/DittoSR, devem vir da sua instalação licenciada e compatível. O pacote não contém essas DLLs no repositório nem arquivos do jogo, saves, imagens, logs, caches ou mod menus.
+| Anexo | Conteúdo |
+|---|---|
+| `acontese-amd-legacy-vX.Y.Z-win-x64-completo.zip` | Lançador, motor, dependências gráficas, calibração da RX 580 e licenças |
+| `acontese-amd-legacy-vX.Y.Z-fontes.zip` | Código-fonte completo do lançador e do motor, com os shaders substitutos |
+| `vkd3d-proton-3.2-rx580-vX.Y.Z-fontes-correspondentes.zip` | vkd3d-proton modificado, com submódulos |
 
-O motor e os substitutos gráficos da edição interna ainda contêm dados específicos do título. A versão para distribuição depende da separação desses dados e de uma auditoria do binário resultante. O atualizador do lançador não aceita os ZIPs internos. [Configuração e migração](configuracao.md)
+O pacote completo é extraído na pasta do jogo e acrescenta `AconteseAMDLegacy.exe`, o `LEIA-ME` e a subpasta `AconteseAMDLegacy`. Nenhum desses nomes coincide com um arquivo do jogo. O pacote não contém arquivos do jogo, saves, imagens, logs, caches nem mod menus.
+
+As DLLs e o motor compilado não entram no Git. O motor e os substitutos gráficos contêm dados específicos do título e ficam só nos anexos. O atualizador do lançador continua desativado. [Configuração e migração](configuracao.md)

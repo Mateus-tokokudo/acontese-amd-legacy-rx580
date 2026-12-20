@@ -91,11 +91,14 @@ pub struct Launcher {
 
     // Ajustes avançados do jogo (página [untested] de settings.ini)
     pub game_extras: BTreeMap<String, String>,
+
+    /// O carregamento trocou o perfil: os .ini da última partida ainda têm o anterior. Não vai para o TOML.
+    pub perfil_migrado: bool,
 }
 
 impl Default for Launcher {
     fn default() -> Self {
-        let base = exe_dir();
+        let base = base_dir();
         Self {
             game_dir: String::new(),
             engine: base.join("engine").join("larp.exe").to_string_lossy().into_owned(),
@@ -174,6 +177,7 @@ impl Default for Launcher {
             sim_vram_mb: 0,
             leave_out: String::new(),
             game_extras: BTreeMap::new(),
+            perfil_migrado: false,
         }
     }
 }
@@ -189,13 +193,57 @@ pub const NOME_EXE: &str = concat!(env!("CARGO_BIN_NAME"), ".exe");
 const NOME_TOML: &str = "AconteseAMDLegacy.toml";
 const TOML_LEGADO: &str = "AconteseNvidia.toml";
 
+/// Subpasta, ao lado do executável, com o motor, a calibração e os dados do lançador.
+pub const PASTA_BASE: &str = "AconteseAMDLegacy";
+
+/// A pasta de trabalho do lançador: a subpasta `AconteseAMDLegacy` ao lado do executável ou, sem ela, a própria
+/// pasta do executável (pacotes até a 0.2.0). Com a subpasta, extrair o ZIP na pasta do jogo não mistura saves,
+/// caches e logs com a pasta `data` do jogo.
+pub fn base_dir() -> PathBuf {
+    base_em(&exe_dir())
+}
+
+fn base_em(pasta_exe: &Path) -> PathBuf {
+    let sub = pasta_exe.join(PASTA_BASE);
+    if sub.is_dir() { sub } else { pasta_exe.to_path_buf() }
+}
+
 pub fn file() -> PathBuf {
-    exe_dir().join(NOME_TOML)
+    base_dir().join(NOME_TOML)
 }
 
 impl Launcher {
     pub fn load() -> Self {
-        Self::carregar_da_pasta(&exe_dir())
+        Self::carregar(&exe_dir())
+    }
+
+    /// O TOML da pasta de trabalho; sem ele, o de uma versão anterior ao lado do executável (a próxima gravação vai
+    /// para a pasta de trabalho). O motor da versão anterior não é herdado: vale o que veio no pacote.
+    fn carregar(pasta_exe: &Path) -> Self {
+        let base = base_em(pasta_exe);
+        if base == pasta_exe || base.join(NOME_TOML).exists() || base.join(TOML_LEGADO).exists() {
+            return Self::carregar_da_pasta(&base);
+        }
+        let mut cfg = Self::carregar_da_pasta(pasta_exe);
+        if !pasta_exe.join(NOME_TOML).exists() && !pasta_exe.join(TOML_LEGADO).exists() {
+            return cfg;
+        }
+        let padrao = Self::default();
+        // Na versão anterior, um caminho vazio ou relativo partia da pasta do executável.
+        let ancorar = |raw: &str, pasta: &str| {
+            let raw = raw.trim();
+            pasta_exe.join(if raw.is_empty() { pasta } else { raw })
+        };
+        let motor = ancorar(&cfg.engine, "engine");
+        if motor.starts_with(pasta_exe.join("engine")) || !motor.is_file() {
+            cfg.engine = padrao.engine;
+            cfg.engine_channel = padrao.engine_channel;
+        }
+        cfg.data_dir = ancorar(&cfg.data_dir, "data").to_string_lossy().into_owned();
+        // O cache começa do zero: o motor novo não deve reaproveitar shaders traduzidos pelo anterior.
+        cfg.cache_dir = padrao.cache_dir;
+        cfg.logs_dir = padrao.logs_dir;
+        cfg
     }
 
     fn carregar_da_pasta(pasta: &Path) -> Self {
@@ -212,11 +260,21 @@ impl Launcher {
     fn carregar_toml(texto: &str) -> Self {
         let mut cfg = Self::default();
         cfg.apply_toml(texto);
-        // Usa o perfil RX 580 Desempenho em instalações novas e migra presets antigos.
-        if matches!(cfg.perfil.as_str(), "auto" | "rx580" | "vram8" | "vram12" | "vram16" | "max_fps") {
-            crate::profiles::aplicar(&mut cfg, crate::profiles::Perfil::Rx580Desempenho, None);
+        // Usa o perfil RX 580 Qualidade (1080p) em instalações novas e migra os presets antigos, inclusive o
+        // "Onda 2" de 720p que ele substitui.
+        if matches!(
+            cfg.perfil.as_str(),
+            "auto" | "rx580" | "rx580_o2_qualidade" | "vram8" | "vram12" | "vram16" | "max_fps"
+        ) {
+            crate::profiles::aplicar(&mut cfg, crate::profiles::Perfil::Rx580Qualidade, None);
+            cfg.perfil_migrado = true;
         }
         cfg
+    }
+
+    /// Confere se dá para gravar na pasta de trabalho; o erro já orienta quem extraiu numa pasta protegida.
+    pub fn conferir_gravacao() -> Result<(), String> {
+        conferir_gravacao_em(&base_dir())
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -232,11 +290,11 @@ impl Launcher {
     }
 
     pub fn engine_nvidia_padrao() -> PathBuf {
-        exe_dir().join("engine").join("larp.exe")
+        base_dir().join("engine").join("larp.exe")
     }
 
     pub fn engine_amd_padrao() -> PathBuf {
-        exe_dir().join("engine").join("amd").join("larp.exe")
+        base_dir().join("engine").join("amd").join("larp.exe")
     }
 
     pub fn engine_path(&self) -> PathBuf {
@@ -259,13 +317,13 @@ impl Launcher {
     pub fn engine_dir(&self) -> PathBuf {
         self.engine_path()
             .parent()
-            .map_or_else(|| exe_dir().join("engine"), Path::to_path_buf)
+            .map_or_else(|| base_dir().join("engine"), Path::to_path_buf)
     }
 
     pub fn engine_dir_for(&self, vendor: crate::hardware::GpuVendor) -> PathBuf {
         self.engine_path_for(vendor)
             .parent()
-            .map_or_else(|| exe_dir().join("engine"), Path::to_path_buf)
+            .map_or_else(|| base_dir().join("engine"), Path::to_path_buf)
     }
 
     pub fn usando_motor_amd(&self, vendor: crate::hardware::GpuVendor) -> bool {
@@ -283,15 +341,15 @@ impl Launcher {
     }
 
     pub fn data_path(&self) -> PathBuf {
-        resolve_path(&self.data_dir, exe_dir().join("data"))
+        resolve_path(&self.data_dir, base_dir().join("data"))
     }
 
     pub fn cache_path(&self) -> PathBuf {
-        resolve_path(&self.cache_dir, exe_dir().join("cache"))
+        resolve_path(&self.cache_dir, base_dir().join("cache"))
     }
 
     pub fn logs_path(&self) -> PathBuf {
-        resolve_path(&self.logs_dir, exe_dir().join("logs"))
+        resolve_path(&self.logs_dir, base_dir().join("logs"))
     }
 
     pub fn to_toml(&self) -> String {
@@ -312,11 +370,13 @@ impl Launcher {
         };
 
         push_str(&mut out, "game_dir", &self.game_dir);
-        push_str(&mut out, "engine", &self.engine);
+        // Os caminhos de dentro da pasta de trabalho ficam relativos, para ela poder mudar de lugar.
+        let base = base_dir();
+        push_str(&mut out, "engine", &relativo_a(&base, &self.engine));
         push_str(&mut out, "engine_channel", &self.engine_channel);
-        push_str(&mut out, "data_dir", &self.data_dir);
-        push_str(&mut out, "cache_dir", &self.cache_dir);
-        push_str(&mut out, "logs_dir", &self.logs_dir);
+        push_str(&mut out, "data_dir", &relativo_a(&base, &self.data_dir));
+        push_str(&mut out, "cache_dir", &relativo_a(&base, &self.cache_dir));
+        push_str(&mut out, "logs_dir", &relativo_a(&base, &self.logs_dir));
         push_str(&mut out, "capa", &self.capa);
         push_bool(&mut out, "wizard_done", self.wizard_done);
         push_bool(&mut out, "modo_avancado", self.modo_avancado);
@@ -519,7 +579,26 @@ fn resolve_path(raw: &str, fallback: PathBuf) -> PathBuf {
         return fallback;
     }
     let p = PathBuf::from(trimmed);
-    if p.is_absolute() { p } else { exe_dir().join(p) }
+    if p.is_absolute() { p } else { base_dir().join(p) }
+}
+
+fn relativo_a(base: &Path, raw: &str) -> String {
+    match Path::new(raw.trim()).strip_prefix(base) {
+        Ok(resto) if !resto.as_os_str().is_empty() => resto.to_string_lossy().into_owned(),
+        _ => raw.to_owned(),
+    }
+}
+
+fn conferir_gravacao_em(pasta: &Path) -> Result<(), String> {
+    let teste = pasta.join(format!(".gravacao-{}.tmp", std::process::id()));
+    std::fs::write(&teste, b"ok").map_err(|e| {
+        format!(
+            "Não dá para gravar em:\n{}\n({e})\n\nAs configurações e os saves ficam nessa pasta. Extraia o pacote numa pasta em que a sua conta possa gravar e escolha a pasta do jogo no assistente.",
+            pasta.display()
+        )
+    })?;
+    let _ = std::fs::remove_file(&teste);
+    Ok(())
 }
 
 fn mesmo_caminho(a: &Path, b: &Path) -> bool {
@@ -638,7 +717,35 @@ mod tests {
         let serialized = cfg.to_toml();
         let mut restored = Launcher::default();
         restored.apply_toml(&serialized);
+        // Os caminhos da pasta de trabalho voltam relativos e apontam para o mesmo lugar.
+        assert_eq!(restored.engine, r"engine\larp.exe");
+        assert_eq!((restored.data_dir.as_str(), restored.cache_dir.as_str(), restored.logs_dir.as_str()), ("data", "cache", "logs"));
+        assert_eq!(restored.engine_path(), cfg.engine_path());
+        assert_eq!(restored.data_path(), cfg.data_path());
+        (restored.engine, restored.data_dir) = (cfg.engine.clone(), cfg.data_dir.clone());
+        (restored.cache_dir, restored.logs_dir) = (cfg.cache_dir.clone(), cfg.logs_dir.clone());
         assert_eq!(restored, cfg);
+    }
+
+    #[test]
+    fn so_o_que_esta_na_pasta_de_trabalho_vira_relativo() {
+        let base = Path::new(r"D:\Jogos\GTA\AconteseAMDLegacy");
+        assert_eq!(relativo_a(base, r"D:\Jogos\GTA\AconteseAMDLegacy\data"), "data");
+        assert_eq!(relativo_a(base, r"D:\Jogos\GTA\AconteseAMDLegacyVelho\data"), r"D:\Jogos\GTA\AconteseAMDLegacyVelho\data");
+        assert_eq!(relativo_a(base, r"E:\saves"), r"E:\saves");
+        assert_eq!(relativo_a(base, r"D:\Jogos\GTA\AconteseAMDLegacy"), r"D:\Jogos\GTA\AconteseAMDLegacy");
+        assert_eq!(relativo_a(base, ""), "");
+    }
+
+    #[test]
+    fn pasta_sem_gravacao_da_erro_com_o_caminho() {
+        let pasta = std::env::temp_dir().join(format!("acontese-gravacao-{}", std::process::id()));
+        let erro = conferir_gravacao_em(&pasta).unwrap_err();
+        assert!(erro.contains(&pasta.display().to_string()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        conferir_gravacao_em(&pasta).unwrap();
+        assert_eq!(std::fs::read_dir(&pasta).unwrap().count(), 0);
+        std::fs::remove_dir(pasta).unwrap();
     }
 
     #[test]
@@ -677,17 +784,58 @@ vehicle_auto_center = false\r\n";
     }
 
     #[test]
+    fn subpasta_vira_a_base_e_herda_o_toml_antigo_sem_o_motor() {
+        let pasta = std::env::temp_dir().join(format!("acontese-base-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&pasta);
+        std::fs::create_dir_all(&pasta).unwrap();
+        assert_eq!(base_em(&pasta), pasta);
+        let motor = pasta.join("engine").join("amd").join("larp.exe");
+        let saves = pasta.join("data");
+        std::fs::write(
+            pasta.join(NOME_TOML),
+            format!("perfil = 'custom'\nresolution = '1600x900'\nengine = '{}'\ndata_dir = '{}'\ncache_dir = '{}'\n", motor.display(), saves.display(), pasta.join("cache").display()),
+        )
+        .unwrap();
+        let sub = pasta.join(PASTA_BASE);
+        std::fs::create_dir_all(&sub).unwrap();
+        assert_eq!(base_em(&pasta), sub);
+        let cfg = Launcher::carregar(&pasta);
+        assert_eq!(cfg.resolution, "1600x900");
+        assert_eq!(cfg.data_dir, saves.to_string_lossy());
+        assert_eq!(cfg.engine, Launcher::default().engine);
+        assert_eq!(cfg.cache_dir, Launcher::default().cache_dir);
+        // Caminhos relativos ou vazios partiam da pasta do executável; um motor que sumiu dá lugar ao do pacote.
+        for (dados, espera) in [("data", "data"), ("", "data"), ("meus-saves", "meus-saves")] {
+            std::fs::write(pasta.join(NOME_TOML), format!("perfil = 'custom'\nengine = 'Z:\\sumiu\\larp.exe'\ndata_dir = '{dados}'\n")).unwrap();
+            let cfg = Launcher::carregar(&pasta);
+            assert_eq!(cfg.data_dir, pasta.join(espera).to_string_lossy());
+            assert_eq!(cfg.engine, Launcher::default().engine);
+        }
+        // Sem configuração antiga, os saves ficam na pasta de trabalho.
+        std::fs::remove_file(pasta.join(NOME_TOML)).unwrap();
+        assert_eq!(Launcher::carregar(&pasta).data_dir, Launcher::default().data_dir);
+        std::fs::write(sub.join(NOME_TOML), "perfil = 'custom'\nresolution = '1280x720'\n").unwrap();
+        assert_eq!(Launcher::carregar(&pasta).resolution, "1280x720");
+        std::fs::remove_dir_all(pasta).unwrap();
+    }
+
+    #[test]
     fn carregamento_aplica_rx580_e_preserva_ajustes_manuais() {
-        for perfil in ["", "auto", "rx580", "vram8", "vram12", "vram16", "max_fps"] {
+        for perfil in ["", "auto", "rx580", "rx580_o2_qualidade", "vram8", "vram12", "vram16", "max_fps"] {
             let texto = if perfil.is_empty() { String::new() } else { format!("perfil = '{perfil}'\n") };
             let cfg = Launcher::carregar_toml(&texto);
-            assert_eq!(cfg.perfil, "rx580_o3_desempenho", "{perfil}");
-            assert_eq!(cfg.resolution, "1280x720", "{perfil}");
+            assert!(cfg.perfil_migrado, "{perfil}");
+            assert_eq!(cfg.perfil, "rx580_qualidade_1080p", "{perfil}");
+            assert_eq!(cfg.resolution, "1920x1080", "{perfil}");
+            assert_eq!(cfg.stream_budget, "3000", "{perfil}");
             assert_eq!(cfg.upscaler, "dittosr", "{perfil}");
-            assert_eq!(cfg.upscaler_mode, "ultra performance", "{perfil}");
+            assert_eq!(cfg.upscaler_mode, "balanced", "{perfil}");
+            assert_eq!(cfg.frame_generation, "off", "{perfil}");
         }
-        let q = Launcher::carregar_toml("perfil = 'rx580_o2_qualidade'\n");
-        assert_eq!(q.perfil, "rx580_o2_qualidade");
+        let d = Launcher::carregar_toml("perfil = 'rx580_o3_desempenho'\nresolution = '1280x720'\n");
+        assert!(!d.perfil_migrado);
+        assert_eq!(d.perfil, "rx580_o3_desempenho");
+        assert_eq!(d.resolution, "1280x720");
         let cfg = Launcher::carregar_toml("perfil = 'custom'\nresolution = '1600x900'\n");
         assert_eq!(cfg.perfil, "custom");
         assert_eq!(cfg.resolution, "1600x900");
