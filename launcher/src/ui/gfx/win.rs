@@ -10,7 +10,7 @@ use std::mem::ManuallyDrop;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{GENERIC_READ, HWND, RECT};
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
     D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP,
@@ -28,7 +28,7 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
-    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_READING_DIRECTION_RIGHT_TO_LEFT, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
     DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING,
     DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory,
     IDWriteFactory, IDWriteFontCollection, IDWriteInlineObject, IDWriteTextFormat, IDWriteTextLayout, IDWriteTextLayout1,
@@ -44,6 +44,8 @@ use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 use windows::core::{BOOL, HRESULT, HSTRING, Interface, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
+use super::{Alinha, Cor, Enquadra, Estilo, Familia, PaletaGrafico, Pixels, Ret, cor_no_degrade, curva_suave, desfocar, enquadrar};
+
 /// `D2DERR_RECREATE_TARGET`: a placa foi trocada ou o driver reiniciou; tudo que é da placa é refeito.
 const RECRIAR: HRESULT = HRESULT(0x8899_000C_u32 as i32);
 
@@ -52,144 +54,24 @@ const TROCA: Duration = Duration::from_millis(900);
 /// De quanto em quanto tempo o fundo muda sozinho quando há mais de uma imagem.
 const RODIZIO: Duration = Duration::from_secs(30);
 
-/// Uma cor RGBA, de 0 a 1 (alfa direto, não pré-multiplicado).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Cor(pub f32, pub f32, pub f32, pub f32);
+/// As cores e os retângulos nos tipos do Direct2D.
+trait D2d {
+    type Saida;
+    fn d2d(&self) -> Self::Saida;
+}
 
-impl Cor {
-    pub const fn hex(rgb: u32) -> Self {
-        Cor(((rgb >> 16) & 0xff) as f32 / 255.0, ((rgb >> 8) & 0xff) as f32 / 255.0, (rgb & 0xff) as f32 / 255.0, 1.0)
-    }
-    pub const fn a(self, alfa: f32) -> Self {
-        Cor(self.0, self.1, self.2, alfa)
-    }
-    fn d2d(self) -> D2D1_COLOR_F {
+impl D2d for Cor {
+    type Saida = D2D1_COLOR_F;
+    fn d2d(&self) -> D2D1_COLOR_F {
         D2D1_COLOR_F { r: self.0, g: self.1, b: self.2, a: self.3 }
     }
 }
 
-/// Um retângulo em DIPs.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Ret {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-}
-
-impl Ret {
-    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
-        Ret { x, y, w, h }
-    }
-    pub fn contem(&self, px: f32, py: f32) -> bool {
-        px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
-    }
-    pub fn direita(&self) -> f32 {
-        self.x + self.w
-    }
-    pub fn baixo(&self) -> f32 {
-        self.y + self.h
-    }
-    pub fn expandir(&self, d: f32) -> Ret {
-        Ret::new(self.x - d, self.y - d, self.w + 2.0 * d, self.h + 2.0 * d)
-    }
-    pub fn centro_y(&self) -> f32 {
-        self.y + self.h * 0.5
-    }
+impl D2d for Ret {
+    type Saida = D2D_RECT_F;
     fn d2d(&self) -> D2D_RECT_F {
         D2D_RECT_F { left: self.x, top: self.y, right: self.x + self.w, bottom: self.y + self.h }
     }
-}
-
-/// As famílias de letra que a tela usa.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Familia {
-    /// Bahnschrift: títulos, números e o botão JOGAR.
-    Titulos,
-    /// Segoe UI Variable (Windows 11) ou Segoe UI: o texto corrido.
-    Texto,
-    /// Segoe Fluent Icons (Windows 11) ou Segoe MDL2 Assets (Windows 10): os ícones.
-    Icones,
-    Mono,
-}
-
-/// Os tipos de letra da tela.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Estilo {
-    Heroi,
-    Titulo,
-    Marca,
-    Jogar,
-    Secao,
-    /// Os números grandes das caixas do Performance Center.
-    Kpi,
-    Aba,
-    Botao,
-    Sub,
-    Corpo,
-    Forte,
-    FortePequeno,
-    Pequeno,
-    Mini,
-    Mono,
-    IconeP,
-    Icone,
-    IconeG,
-}
-
-impl Estilo {
-    /// Família, tamanho, peso, largura (4 semicondensada, 5 normal) e espaço entre as letras.
-    fn spec(self) -> (Familia, f32, i32, i32, f32) {
-        match self {
-            Estilo::Heroi => (Familia::Titulos, 60.0, 700, 4, 3.0),
-            Estilo::Titulo => (Familia::Titulos, 30.0, 700, 4, 1.5),
-            Estilo::Marca => (Familia::Titulos, 17.0, 700, 5, 2.5),
-            Estilo::Jogar => (Familia::Titulos, 21.0, 700, 5, 3.0),
-            Estilo::Secao => (Familia::Titulos, 12.0, 600, 5, 1.6),
-            Estilo::Kpi => (Familia::Titulos, 26.0, 700, 4, 0.4),
-            Estilo::Aba => (Familia::Texto, 13.5, 600, 5, 0.0),
-            Estilo::Botao => (Familia::Texto, 12.5, 600, 5, 0.0),
-            Estilo::Sub => (Familia::Texto, 15.0, 400, 5, 0.0),
-            Estilo::Corpo => (Familia::Texto, 13.0, 400, 5, 0.0),
-            Estilo::Forte => (Familia::Texto, 13.5, 600, 5, 0.0),
-            Estilo::FortePequeno => (Familia::Texto, 12.0, 600, 5, 0.0),
-            Estilo::Pequeno => (Familia::Texto, 11.5, 400, 5, 0.0),
-            Estilo::Mini => (Familia::Texto, 9.5, 700, 5, 0.6),
-            Estilo::Mono => (Familia::Mono, 11.5, 400, 5, 0.0),
-            Estilo::IconeP => (Familia::Icones, 12.0, 400, 5, 0.0),
-            Estilo::Icone => (Familia::Icones, 16.0, 400, 5, 0.0),
-            Estilo::IconeG => (Familia::Icones, 20.0, 400, 5, 0.0),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Alinha {
-    Esq,
-    Centro,
-    Dir,
-}
-
-/// Como a imagem de fundo é enquadrada na janela.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Enquadra {
-    /// A tela inicial com a imagem de fundo preenchendo a janela.
-    Heroi,
-    /// As outras telas: a imagem cobrindo tudo, centrada.
-    Centro,
-}
-
-/// As cores de um gráfico de linha (`Gfx::grafico_linha_area`): a linha vai de `inicio` (à esquerda) a `fim` (à direita)
-/// e a área embaixo nasce forte em cima e some embaixo. Cada paleta tem os próprios nomes de pincel no cache: um nome,
-/// uma paleta (como em `Gfx::degrade`).
-#[derive(Clone, Copy, Debug)]
-pub struct PaletaGrafico {
-    pub linha: &'static str,
-    pub brilho: &'static str,
-    pub area: &'static str,
-    pub ponto: &'static str,
-    pub inicio: Cor,
-    pub fim: Cor,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -199,13 +81,6 @@ struct Chave {
     largura: u32,
     alinha: Alinha,
     quebra: bool,
-}
-
-/// Pixels BGRA pré-multiplicados, prontos para virar imagem do Direct2D.
-struct Pixels {
-    w: u32,
-    h: u32,
-    bgra: Vec<u8>,
 }
 
 /// Uma imagem de fundo decodificada: a nítida e a desfocada (para o efeito de vidro).
@@ -228,7 +103,7 @@ struct Fundos {
     falhas: HashSet<String>,
 }
 
-pub struct Gfx {
+pub struct Tela {
     d2d: ID2D1Factory,
     dw: IDWriteFactory,
     hwnd: HWND,
@@ -347,40 +222,7 @@ fn criar_tracos(d2d: &ID2D1Factory) -> (Option<ID2D1StrokeStyle>, Option<ID2D1St
     unsafe { (d2d.CreateStrokeStyle(&redondo, None).ok(), d2d.CreateStrokeStyle(&guia, None).ok()) }
 }
 
-/// Os segmentos de Bézier (controle 1, controle 2, ponto final) de uma curva suave que passa por todos os `pts`
-/// (Catmull-Rom uniforme). Os controles ficam presos entre `min_y` e `max_y`: como a curva fica dentro do contorno dos
-/// seus pontos de controle, ela nunca sai da área do gráfico.
-pub(crate) fn curva_suave(pts: &[(f32, f32)], min_y: f32, max_y: f32) -> Vec<[(f32, f32); 3]> {
-    let n = pts.len();
-    let mut out = Vec::with_capacity(n.saturating_sub(1));
-    for i in 0..n.saturating_sub(1) {
-        let p0 = pts[i.saturating_sub(1)];
-        let (p1, p2) = (pts[i], pts[i + 1]);
-        let p3 = pts[(i + 2).min(n - 1)];
-        let c1 = (p1.0 + (p2.0 - p0.0) / 6.0, (p1.1 + (p2.1 - p0.1) / 6.0).clamp(min_y, max_y));
-        let c2 = (p2.0 - (p3.0 - p1.0) / 6.0, (p2.1 - (p3.1 - p1.1) / 6.0).clamp(min_y, max_y));
-        out.push([c1, c2, p2]);
-    }
-    out
-}
-
-/// A cor do degradê `paradas` na posição `t` (de 0 a 1), misturando as duas paradas vizinhas.
-pub(crate) fn cor_no_degrade(paradas: &[(f32, Cor)], t: f32) -> Cor {
-    let Some(&(p0, c0)) = paradas.first() else { return Cor(1.0, 1.0, 1.0, 1.0) };
-    if t <= p0 {
-        return c0;
-    }
-    for par in paradas.windows(2) {
-        let ((pa, a), (pb, b)) = (par[0], par[1]);
-        if t <= pb {
-            let f = if pb > pa { (t - pa) / (pb - pa) } else { 1.0 };
-            return Cor(a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f, a.2 + (b.2 - a.2) * f, a.3 + (b.3 - a.3) * f);
-        }
-    }
-    paradas.last().map_or(c0, |p| p.1)
-}
-
-impl Gfx {
+impl Tela {
     pub fn new(hwnd: HWND) -> windows::core::Result<Self> {
         // SAFETY: as fábricas do Direct2D e do DirectWrite.
         let (d2d, dw) = unsafe {
@@ -998,6 +840,7 @@ impl Gfx {
                     sujo = true;
                 }
                 Err(_) => {
+                    sujo = true;
                     self.fundos.falhas.insert(caminho);
                     if self.fundos.lista.len() > 1 {
                         self.fundos.idx = (self.fundos.idx + 1) % self.fundos.lista.len();
@@ -1061,9 +904,7 @@ impl Gfx {
         match (anterior, atual) {
             (_, None) => {
                 // Sem imagem: o pôr do sol, e por cima o que ainda está sumindo.
-                self.recortar(parte);
-                self.cenario(janela, !borrada, opacidade);
-                self.soltar();
+                self.sem_imagem(janela, parte, borrada, opacidade);
                 if let Some(ant) = anterior {
                     self.imagem(ant, janela, parte, enq, borrada, opacidade * (1.0 - t));
                 }
@@ -1072,16 +913,22 @@ impl Gfx {
                 if t < 1.0 {
                     match ant {
                         Some(ant) => self.imagem(ant, janela, parte, enq, borrada, opacidade),
-                        None => {
-                            self.recortar(parte);
-                            self.cenario(janela, !borrada, opacidade);
-                            self.soltar();
-                        }
+                        None => self.sem_imagem(janela, parte, borrada, opacidade),
                     }
                 }
                 self.imagem(at, janela, parte, enq, borrada, opacidade * t);
             }
         }
+    }
+
+    /// O pôr do sol desenhado; enquanto a primeira imagem carrega, só a cor lisa que o quadro já tem.
+    fn sem_imagem(&self, janela: Ret, parte: Ret, borrada: bool, opacidade: f32) {
+        if self.fundos.lista.iter().any(|f| !self.fundos.falhas.contains(f)) {
+            return;
+        }
+        self.recortar(parte);
+        self.cenario(janela, !borrada, opacidade);
+        self.soltar();
     }
 
     fn imagem(&self, img: &Imagem, janela: Ret, parte: Ret, enq: Enquadra, borrada: bool, opacidade: f32) {
@@ -1249,7 +1096,14 @@ impl Gfx {
         // SAFETY: layout do DirectWrite sobre o texto nosso.
         let l = unsafe {
             let l = self.dw.CreateTextLayout(&wide, &f, largura.max(1.0), 4096.0).ok()?;
+            // Num texto da direita para a esquerda o "começo" da linha é o lado direito.
+            let rtl = crate::i18n::texto_rtl(texto);
+            if rtl {
+                let _ = l.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+            }
             let _ = l.SetTextAlignment(match alinha {
+                Alinha::Esq if rtl => DWRITE_TEXT_ALIGNMENT_TRAILING,
+                Alinha::Dir if rtl => DWRITE_TEXT_ALIGNMENT_LEADING,
                 Alinha::Esq => DWRITE_TEXT_ALIGNMENT_LEADING,
                 Alinha::Centro => DWRITE_TEXT_ALIGNMENT_CENTER,
                 Alinha::Dir => DWRITE_TEXT_ALIGNMENT_TRAILING,
@@ -1261,6 +1115,7 @@ impl Gfx {
             }
             let espaco = e.spec().4;
             if espaco > 0.0
+                && !rtl
                 && let Ok(l1) = l.cast::<IDWriteTextLayout1>()
             {
                 let faixa = DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 };
@@ -1304,9 +1159,9 @@ impl Gfx {
     }
 
     /// Texto em várias linhas na largura de `r`; volta a altura usada.
-    pub fn paragrafo(&self, s: &str, e: Estilo, r: Ret, cor: Cor) -> f32 {
+    pub fn paragrafo(&self, s: &str, e: Estilo, r: Ret, al: Alinha, cor: Cor) -> f32 {
         let (Some(a), Some(b)) = (&self.alvo, &self.solido) else { return 0.0 };
-        let Some(l) = self.layout(s, e, r.w, Alinha::Esq, true) else { return 0.0 };
+        let Some(l) = self.layout(s, e, r.w, al, true) else { return 0.0 };
         // SAFETY: idem.
         unsafe {
             b.SetColor(&cor.d2d());
@@ -1326,29 +1181,19 @@ impl Gfx {
     }
 }
 
-/// Centraliza a imagem dentro da janela, preservando a razão de aspecto.
-fn enquadrar(iw: f32, ih: f32, janela: Ret, enq: Enquadra) -> (f32, f32, f32) {
-    let capa = (janela.w / iw).max(janela.h / ih);
-    let zoom = if matches!(enq, Enquadra::Centro) { 1.08 } else { 1.0 };
-    let s = capa * zoom;
-    let (dw, dh) = (iw * s, ih * s);
-    let ox = (janela.x + (janela.w - dw) / 2.0).clamp(janela.direita() - dw, janela.x);
-    let oy = (janela.y + (janela.h - dh) / 2.0).clamp(janela.baixo() - dh, janela.y);
-    (ox, oy, s)
-}
-
 // -------------------------------------------------------------------------------------------------------------
 // Decodificação das imagens (thread à parte)
 // -------------------------------------------------------------------------------------------------------------
 
 fn decodificar(caminho: &str) -> Result<Imagem, String> {
     let txt = |e: windows::core::Error| e.message();
-    // SAFETY: WIC na thread que chamou (COM já iniciado); tudo aqui é nosso.
+    let dados = super::bytes_da_imagem(caminho)?;
+    // SAFETY: WIC na thread que chamou (COM já iniciado); `dados`, que o fluxo lê sem copiar, vive até o fim da função.
     unsafe {
         let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).map_err(txt)?;
-        let dec = wic
-            .CreateDecoderFromFilename(&HSTRING::from(caminho), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)
-            .map_err(txt)?;
+        let fluxo = wic.CreateStream().map_err(txt)?;
+        fluxo.InitializeFromMemory(&dados).map_err(txt)?;
+        let dec = wic.CreateDecoderFromStream(&fluxo, std::ptr::null(), WICDecodeMetadataCacheOnDemand).map_err(txt)?;
         let quadro = dec.GetFrame(0).map_err(txt)?;
         let conv = wic.CreateFormatConverter().map_err(txt)?;
         conv.Initialize(&quadro, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeMedianCut)
@@ -1361,9 +1206,11 @@ fn decodificar(caminho: &str) -> Result<Imagem, String> {
         // Imagens enormes (fotos em 4K ou mais) são reduzidas: a janela nunca precisa de mais que isso.
         let escala = (2560.0 / w as f32).min(1600.0 / h as f32).min(1.0);
         let (nw, nh) = (((w as f32 * escala).round() as u32).max(8), ((h as f32 * escala).round() as u32).max(8));
-        let nitida = ler_pixels(&wic, &conv, (w, h), (nw, nh)).map_err(txt)?;
+        let mut nitida = ler_pixels(&wic, &conv, (w, h), (nw, nh)).map_err(txt)?;
         let mut borrada = ler_pixels(&wic, &conv, (w, h), ((nw / 4).max(8), (nh / 4).max(8))).map_err(txt)?;
         desfocar(&mut borrada, 6, 3);
+        super::espelhar(caminho, &mut nitida);
+        super::espelhar(caminho, &mut borrada);
         Ok(Imagem { caminho: caminho.to_owned(), nitida, borrada })
     }
 }
@@ -1383,95 +1230,4 @@ unsafe fn ler_pixels(wic: &IWICImagingFactory, fonte: &IWICFormatConverter, orig
         }
     }
     Ok(Pixels { w: nw, h: nh, bgra })
-}
-
-/// Desfoque por caixas (`passes` vezes na horizontal e na vertical): com 3 passes fica bem perto do gaussiano.
-fn desfocar(img: &mut Pixels, raio: usize, passes: usize) {
-    let (w, h) = (img.w as usize, img.h as usize);
-    let mut tmp = vec![0u8; img.bgra.len()];
-    for _ in 0..passes {
-        caixa(&img.bgra, &mut tmp, w, h, raio, true);
-        caixa(&tmp, &mut img.bgra, w, h, raio, false);
-    }
-}
-
-fn caixa(src: &[u8], dst: &mut [u8], w: usize, h: usize, raio: usize, horizontal: bool) {
-    let (linhas, compr) = if horizontal { (h, w) } else { (w, h) };
-    let div = (2 * raio + 1) as u32;
-    let idx = |l: usize, i: usize| if horizontal { (l * w + i) * 4 } else { (i * w + l) * 4 };
-    for l in 0..linhas {
-        for c in 0..4 {
-            let px = |i: isize| src[idx(l, i.clamp(0, compr as isize - 1) as usize) + c] as u32;
-            let mut soma: u32 = (-(raio as isize)..=raio as isize).map(px).sum();
-            for i in 0..compr {
-                dst[idx(l, i) + c] = ((soma + div / 2) / div) as u8;
-                soma += px(i as isize + raio as isize + 1);
-                soma -= px(i as isize - raio as isize);
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn desfoque_mantem_imagem_lisa() {
-        let mut p = Pixels { w: 16, h: 9, bgra: vec![200; 16 * 9 * 4] };
-        desfocar(&mut p, 3, 3);
-        assert!(p.bgra.iter().all(|&v| v == 200));
-    }
-
-    #[test]
-    fn desfoque_espalha_um_ponto() {
-        let mut p = Pixels { w: 21, h: 21, bgra: vec![0; 21 * 21 * 4] };
-        let centro = (10 * 21 + 10) * 4;
-        p.bgra[centro..centro + 4].copy_from_slice(&[255, 255, 255, 255]);
-        desfocar(&mut p, 2, 1);
-        assert!(p.bgra[centro] < 255);
-        assert!(p.bgra[(10 * 21 + 12) * 4] > 0);
-        assert_eq!(p.bgra[0], 0);
-    }
-
-    #[test]
-    fn imagem_de_fundo_cobre_a_janela() {
-        let (ox, oy, s) = enquadrar(1920.0, 1080.0, Ret::new(0.0, 0.0, 1180.0, 740.0), Enquadra::Heroi);
-        assert!(ox <= 0.0 && oy <= 0.0 && 1920.0 * s >= 1180.0 && 1080.0 * s >= 740.0);
-    }
-
-    #[test]
-    fn curva_suave_passa_pelos_pontos_e_nao_sai_da_area() {
-        let pts = [(0.0, 50.0), (10.0, 0.0), (20.0, 100.0), (30.0, 0.0), (40.0, 60.0)];
-        let segs = curva_suave(&pts, 0.0, 100.0);
-        assert_eq!(segs.len(), pts.len() - 1);
-        for (i, s) in segs.iter().enumerate() {
-            // Cada segmento termina no ponto seguinte e os controles ficam entre os dois pontos e dentro da área.
-            assert_eq!(s[2], pts[i + 1]);
-            for c in [s[0], s[1]] {
-                assert!(c.0 >= pts[i].0 && c.0 <= pts[i + 1].0, "controle fora do intervalo: {c:?}");
-                assert!((0.0..=100.0).contains(&c.1), "controle fora da área: {c:?}");
-            }
-        }
-        assert!(curva_suave(&pts[..1], 0.0, 100.0).is_empty());
-    }
-
-    #[test]
-    fn cor_no_degrade_mistura_as_paradas() {
-        let p = [(0.0, Cor(0.0, 0.0, 0.0, 1.0)), (0.5, Cor(1.0, 0.0, 0.0, 1.0)), (1.0, Cor(1.0, 1.0, 0.0, 1.0))];
-        assert_eq!(cor_no_degrade(&p, -1.0), p[0].1);
-        assert_eq!(cor_no_degrade(&p, 0.25), Cor(0.5, 0.0, 0.0, 1.0));
-        assert_eq!(cor_no_degrade(&p, 0.75), Cor(1.0, 0.5, 0.0, 1.0));
-        assert_eq!(cor_no_degrade(&p, 2.0), p[2].1);
-    }
-
-    #[test]
-    fn ret_centro_e_bordas() {
-        let r = Ret::new(10.0, 20.0, 100.0, 40.0);
-        assert_eq!(r.direita(), 110.0);
-        assert_eq!(r.baixo(), 60.0);
-        assert_eq!(r.centro_y(), 40.0);
-        assert!(r.contem(10.0, 20.0) && !r.contem(110.0, 20.0));
-    }
-
 }

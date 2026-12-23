@@ -1,52 +1,107 @@
 # Acontese AMD Legacy
 
-Lançador para Windows x64 e motor larp adaptado à Radeon RX 580 2048SP (Polaris, 8 GB), uma GPU que não oferece mesh shaders nem DXR. A instalação de referência usa vkd3d-proton e DittoSR.
+Lançador para **Windows e Linux** e motor larp adaptado à Radeon RX 580 2048SP (Polaris, 8 GB), uma GPU sem mesh shaders nem DXR.
+
+[English below](#english)
+
+> **O Acontese é gratuito, e sempre vai ser.** Tem gente se passando pela equipe do Acontese e vendendo o nosso port. Não compre: nós não vendemos nada. Se alguém cobrou de você, foi golpe. A página oficial é esta, e os arquivos saem só em [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases).
+>
+> **Quer dar uma força?** O que mais pesa hoje são as assinaturas do Claude, a ferramenta que a gente usa para otimizar o jogo na RX 580. Se o port te divertiu e você quiser ajudar a manter isso, qualquer valor no Pix já faz diferença. Só se quiser e puder: quem não doa joga exatamente a mesma versão.
+>
+> Chave Pix (aleatória): `76a6cd3e-9710-4a90-989d-432c4d7490e7`
 
 ## Baixar e jogar
 
-1. Baixe `acontese-amd-legacy-v0.3.0-win-x64-completo.zip` em [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases) e extraia **dentro da pasta do jogo**, a que tem `MicrosoftGame.Config`.
-2. Abra `AconteseAMDLegacy.exe` e clique em **Jogar**.
+1. Baixe o instalador do seu sistema em [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases):
+   - Windows: `Instalar-AconteseAMDLegacy-0.4.0.exe`
+   - Linux: `Instalar-AconteseAMDLegacy-0.4.0-linux-x64`
+2. Abra e siga as telas: idioma, pasta do jogo, modo de gráfico e o que instalar. O mod menu é opcional e pode ser posto ou tirado depois.
+3. Abra o launcher e clique em **Jogar**.
 
-Nenhum arquivo do jogo é substituído, e o jogo não vem no pacote: é necessária uma instalação compatível própria. A primeira abertura é lenta, porque os shaders são preparados na sua placa.
+O instalador acha o jogo sozinho e põe o Acontese **na pasta do jogo**, em arquivos próprios. Se o jogo estiver num disco do Windows aberto pelo Linux, ou numa pasta sem permissão de gravar, o Acontese fica numa pasta sua e só lê o jogo. Quem já tem a 0.3.0 instala por cima: os saves e as configurações ficam. Quem joga em outra instalação traz os saves na página **Saves** ou no fim da instalação.
 
-> **Ainda há quedas.** A placa de referência tem travamentos intermitentes do driver, sem causa encontrada. Salve com frequência e deixe a geração de quadros desligada.
+- **Windows:** o instalador não é assinado, então o SmartScreen pode avisar. Clique em **Mais informações** e em **Executar assim mesmo**.
+- **Linux:** antes de abrir, marque o arquivo como executável nas propriedades dele, ou use `chmod +x`. A instalação baixa cerca de 600 MB para preparar o Proton, sem senha de administrador.
 
-Este repositório reúne o código do lançador, os patches gráficos revisados do motor, o patch do vkd3d-proton e as ferramentas de medição. O código-fonte completo do motor acompanha cada release em `acontese-amd-legacy-vX.Y.Z-fontes.zip`.
+Nenhum arquivo do jogo é substituído, e o jogo não vem no instalador: é necessária uma instalação compatível própria. A primeira abertura é lenta, porque os shaders são preparados na sua placa.
 
-## O que mudou
+> **Ainda há quedas no Windows com o driver da AMD.** A placa de referência tem travamentos intermitentes do driver, sem causa encontrada. Salve com frequência e deixe a geração de quadros desligada.
 
-- **Renderização em 720p.** Corrigimos o caso em que o cálculo deixava a largura interna exatamente na metade da saída, com a altura alinhada de forma diferente. Na rodada de referência em que 1280×720 resultou em 656×368 internos, não houve quadros brancos nas 344 amostras verificadas.
-- **Compatibilidade Polaris.** O motor adapta operações wave32 em hardware wave64 e traduz mesh shaders por compute e vertex shaders. Os patches incluem componentes de vertex pull, viés de textura e composição de HUD. Alguns componentes exigem a integração completa do motor.
-- **Lançador.** A edição oferece os perfis **RX 580 Qualidade (1080p)**, o padrão, e **RX 580 Desempenho (720p)**, com migração automática dos perfis anteriores. Extraído na pasta do jogo, acha o jogo e o motor sozinho. Mantém os ajustes gráficos do F10 e remove a integração com mod menus e treinadores. O lançador obtém a identidade do título a partir do manifesto local e migra a configuração de `AconteseNvidia.toml` para `AconteseAMDLegacy.toml` ao salvar.
-- **Atualizações.** O atualizador permanece desativado enquanto a distribuição é preparada.
+## Modos de gráfico
 
-[Histórico detalhado](CHANGELOG.md) · [Patches gráficos](engine/patches/README.md)
+Os quatro são em 1920×1080 com DittoSR. A correção da água vale em todos.
+
+| Modo | Imagem interna | Correções de imagem |
+|---|---|---|
+| **Desempenho** | 976×544 | Só a da água |
+| **Balanceado** (recomendado) | 1120×624 | Todas |
+| **Qualidade** | 1280×720 | Todas |
+| **Ultra qualidade** (não recomendado) | 1488×832 | Todas. Existe só para desenvolvimento |
+
+As correções: água sem espigões verdes e com a luz certa, pintura dos carros sem manchas, luz certa dentro das casas e árvores nítidas de longe. Uma segunda área de sombra, para árvores distantes, é opcional e custa de 1 a 2 FPS.
+
+## Página Saves
+
+- **Seus saves:** as suas partidas, com a data e quanto do jogo está feito.
+- **Trazer de outro port:** o lançador procura no computador os saves do larp, VIctory, vodka, Darner, LMScenova e das versões antigas do Acontese. Também dá para escolher uma pasta ou um `.zip`.
+- **Saves prontos:** um no começo da história, com o Jason em casa logo depois do prólogo, e um com 70% do jogo feito, que circula na comunidade.
+- **Backups:** trazer um save troca os que estão ali. Os antigos vão para um backup, e dá para voltar a eles ali mesmo.
+
+## Página Correções (Windows)
+
+O lançador confere a sua placa e só oferece o que se aplica a ela. Nada é feito sem você ler os riscos e aceitar, e tudo tem botão de desfazer.
+
+- **Memória da placa (8 GB).** Numa RX 580, o processador costuma enxergar só 256 MB da memória da placa. O driver da AMD já tem a função que libera os 8 GB, mas a deixa desligada nas placas antigas. A correção liga três valores do próprio driver no registro. Precisa de administrador, de reiniciar o PC e de uma placa-mãe com "Above 4G Decoding" e "Resizable BAR" ligados. O lançador diz se já está feito, se falta algo ou se não é para o seu PC.
+- **Driver RADV (experimental).** O RADV é o driver Vulkan livre do Linux. O instalador traz uma cópia compilada para Windows, usada só pelo processo do jogo: nada é instalado, e o driver da AMD continua no lugar. É liberado apenas para a combinação que testamos (RX 580 2048SP de 8 GB com o driver `31.0.21923.11000`). O suporte à RX 580 nele é um porte nosso, não oficial.
 
 ## Desempenho de referência
 
-- **v0.3.0 (19/12/2026):** RX 580 2048SP de 8 GB, perfil **RX 580 Qualidade (1080p)** (render 1120×624), geração de quadros desligada: cerca de **15 FPS** na cidade (65 a 66 ms por quadro) e na praia (67 ms). Em jogo livre, com o OBS aberto, chegou a cerca de 11 FPS.
-- **v0.2.0 (14–15/12/2026):** Na RX 580 2048SP de 8 GB em 1280×720 (com OBS aberto na instalação de referência, sem `DEVICE_LOST`):
-  - **Onda 3 RX 580 Desempenho** (DittoSR Ultra Desempenho): cerca de **17,7 FPS** na cidade (p95 59,9 ms, 0% > 66,7 ms) e **17,9 FPS** na praia (p95 60,2 ms, 0% > 66,7 ms); até **18,15 FPS** em ensaio isolado na cidade.
-  - **Onda 2 RX 580 Qualidade** (DittoSR Desempenho): cerca de **16,1 FPS** na cidade e **16,9 FPS** na praia.
-- **v0.1.0 (12/12/2026):** Cerca de **15–16 FPS renderizados** na cidade a 1280×720, com FSR em Desempenho e SplitCam fechado (10–11,5 FPS com SplitCam aberto). São medições da instalação de referência.
+RX 580 2048SP de 8 GB, geração de quadros desligada:
+
+- **Linux** (RADV, modo Balanceado, 22 e 23/12/2026): cerca de **17 a 18 FPS** na cidade, na praia e dentro de uma casa.
+- **Windows, driver da AMD** (0.3.0, 1080p): cerca de **15 FPS** na cidade e na praia.
+- **Windows, RADV com os 8 GB liberados** (23/12/2026): em jogo livre ficou de 17 a 19% acima do driver da AMD em cenas de peso parecido. É um indício, não uma medida controlada.
+
+## O que há neste repositório
+
+O código do lançador, os patches gráficos revisados do motor, os patches do vkd3d-proton e do RADV para Windows e as ferramentas de medição. O código-fonte completo do motor acompanha cada release em `acontese-amd-legacy-vX.Y.Z-fontes.zip`, porque contém dados específicos do título.
+
+O INDIANO MOD, um mod menu para jogar offline, é opcional e do IBLGROUP. O instalador o baixa só se você pedir, e dá para pôr ou tirar depois em Configurações. No Windows, por enquanto, o menu dele só aparece com o jogo em janela (Alt+Enter). Ele é uma DLL própria, sem código do motor, e o fonte dele não é publicado.
+
+[Histórico detalhado](CHANGELOG.md) · [Configuração](docs/configuracao.md) · [Patches gráficos](engine/patches/README.md)
 
 ## Compilar o lançador
 
-Use Windows x64, Rust com o toolchain indicado no projeto, Visual Studio Build Tools com C++ e Windows SDK com `rc.exe` no PATH. Compile de dentro da pasta `launcher`, onde fica a configuração da CRT estática:
-
-~~~powershell
+~~~sh
 cd launcher
 cargo build --locked --release
 cargo test --locked --release
 ~~~
 
-O binário se chama `AconteseAMDLegacy.exe`. Os patches do motor têm uma base LarpCity AMD 1.2.4 documentada separadamente. [Configuração](docs/configuracao.md) · [Como aplicar os patches](engine/patches/README.md)
+No Windows, use o Rust do `rust-toolchain.toml` e o Visual Studio Build Tools com C++ e Windows SDK. No Linux, basta o Rust e um compilador C. O instalador é o próprio lançador com o pacote colado no fim. Como montar e as outras partes estão em `COMPILAR.md`, no ZIP de fontes.
 
 ## Créditos
 
 - **AconteseNvidia 1.3.0**, de **baianoleek** e **badDevelopper**, é a base do lançador.
 - **larp / LarpCity**, creditado no lançador a **gamingwithhomie** e contribuidores, fornece a base do motor, na linhagem do **larp de CNF** e do **VIctory de Marvisak**. Os créditos herdados atribuem melhorias de interface e compatibilidade ao **Darner de tyr0nsur**.
 - **LMScenova-Larp** e **victory-rx580** são as referências para compatibilidade com Polaris. O trabalho local também consultou e adaptou componentes do **vodka**.
+- **eufrost** achou os dois shaders da luz da água que o motor recusava na RX 580. Os nossos foram compilados do nosso próprio fonte. **bymsec** e a comunidade testaram e relataram problemas.
+- **Mesa / RADV**: Bas Nieuwenhuizen, Valve, Red Hat, Collabora, AMD e contribuidores. O backend para Windows é de **Lukas Lipp**.
+- **Proton** (Valve), **Wine**, **CachyOS** e **umu-launcher** (Open Wine Components) fazem o jogo abrir no Linux.
 - **vkd3d-proton**, **DXVK**, **AMD FidelityFX / FSR**, **DittoSR** (Vancete), **AMD D3D12 Memory Allocator**, **NVIDIA Image Scaling** e **roxmltree** são creditados com suas licenças e notas de procedência. [Procedência e licenças por componente](PROVENANCE.md)
 
-O lançador e os patches derivados do larp seguem GPL-3.0-or-later. O patch do vkd3d-proton segue a licença do componente de origem. [Licença principal](LICENSE)
+O lançador e os patches derivados do larp seguem GPL-3.0-or-later. Os patches do vkd3d-proton e do Mesa seguem a licença do componente de origem. [Licença principal](LICENSE)
+
+## English
+
+Launcher for **Windows and Linux** plus the larp engine adapted to the Radeon RX 580 2048SP (Polaris, 8 GB).
+
+> **Acontese is free, and always will be.** Some people are posing as the Acontese team and selling our port. Do not buy it: we do not sell anything. If someone charged you, it was a scam. This is the official page, and downloads are only in [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases).
+
+1. Get the installer for your system from [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases): `Instalar-AconteseAMDLegacy-0.4.0.exe` for Windows or `Instalar-AconteseAMDLegacy-0.4.0-linux-x64` for Linux.
+2. Open it and follow the screens: language, game folder, graphics mode and what to install. It finds the game and installs **in the game folder**. If the game is on a Windows disk opened from Linux, or in a folder you cannot write to, it goes in a folder of yours instead.
+3. Open the launcher and press **Play**.
+
+On Windows, SmartScreen may warn because the installer is not signed: choose **More info**, then **Run anyway**. On Linux, mark the file as executable first (file properties, or `chmod +x`); setup downloads about 600 MB to prepare Proton, with no root password. Installing over 0.3.0 keeps your saves and settings. The **Saves** page brings saves from other ports (folder, `.zip` or a search of your computer), has two ready-made ones and keeps backups. On Windows, the optional mod menu only shows with the game in a window for now (Alt+Enter).
+
+The game is not included and none of its files are replaced. The first start is slow because shaders are prepared on your card. The launcher speaks English, Spanish, French, Russian, Arabic, Turkish and Portuguese: pick yours at the bottom of the sidebar. On Windows with the AMD driver the reference card still has occasional driver crashes, so save often.

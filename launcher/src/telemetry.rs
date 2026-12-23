@@ -63,6 +63,13 @@ pub struct LiveTelemetry {
     pub erro_0x887a0005: usize,
     pub erro_regions: usize,
     pub dred_capturado: bool,
+    /// O motor terminou de preparar os shaders no menu, e gravou todos; quem usa apaga.
+    pub shaders_prontos: bool,
+    /// A primeira linha do registro, escrita pelo launcher.
+    pub cabecalho: String,
+    sem_gravar: bool,
+    /// O que já saiu no registro da amostra que ainda não fechou.
+    parcial: Sample,
     jsonl_offset: u64,
     log_offset: u64,
 }
@@ -75,7 +82,7 @@ impl LiveTelemetry {
         self.erro_regions = 0;
         self.dred_capturado = false;
         self.jsonl_offset = 0;
-        self.log_offset = 0;
+        self.recomecar_registro();
     }
 
     pub fn poll(&mut self, jsonl_path: &Path, play_log_path: &Path) {
@@ -110,10 +117,18 @@ impl LiveTelemetry {
         }
     }
 
+    fn recomecar_registro(&mut self) {
+        self.log_offset = 0;
+        self.shaders_prontos = false;
+        self.sem_gravar = false;
+        self.cabecalho.clear();
+        self.parcial = Sample::default();
+    }
+
     fn poll_log(&mut self, path: &Path) {
         let Ok(meta) = std::fs::metadata(path) else { return };
         if meta.len() < self.log_offset {
-            self.log_offset = 0;
+            self.recomecar_registro();
             self.log_alerts.clear();
             self.erro_0x887a0005 = 0;
             self.erro_regions = 0;
@@ -129,8 +144,20 @@ impl LiveTelemetry {
             if n == 0 {
                 break;
             }
-            self.log_offset += n as u64;
+            // O motor ainda está escrevendo esta linha: fica para a próxima leitura.
+            if !line.ends_with('\n') {
+                break;
+            }
             let clean = strip_ansi(line.trim());
+            if self.log_offset == 0 {
+                self.cabecalho.clone_from(&clean);
+            }
+            self.log_offset += n as u64;
+            self.sem_gravar |= clean.contains(crate::setup::SEM_GRAVAR);
+            if !self.sem_gravar && clean.contains("pipelines: every queued one is made") {
+                self.shaders_prontos = true;
+            }
+            self.ler_numeros(&clean);
             if clean.contains("0x887A0005") || clean.to_ascii_lowercase().contains("device removed") {
                 self.erro_0x887a0005 += 1;
                 self.push_alert(clean.clone());
@@ -147,6 +174,52 @@ impl LiveTelemetry {
                 self.push_alert(clean);
             }
             line.clear();
+        }
+    }
+
+    /// O nosso motor não grava o `telemetry.jsonl`: os números saem das linhas que ele escreve no registro a cada uns
+    /// 5 segundos. A dos tempos vem antes da do FPS, e as de memória depois.
+    fn ler_numeros(&mut self, l: &str) {
+        let antes = |s: &str, marca: &str| -> Option<f64> { s.split_once(marca)?.0.rsplit([' ', '(']).next()?.parse().ok() };
+        let depois = |s: &str, marca: &str| -> Option<f64> { s.split_once(marca)?.1.trim_start().split([' ', ',', ';', '%']).next()?.parse().ok() };
+        if l.contains("pipelines: every queued one is made") {
+            self.parcial.pipelines_ready = depois(l, " made=").unwrap_or(0.0) as u64;
+        } else if l.contains("times between presents over") {
+            self.parcial.p1_low_ms = depois(l, " 99th ");
+            self.parcial.longest_ms = depois(l, "longest ");
+        } else if l.contains(" ms/frame (") && let Some(fps) = antes(l, " fps, ") {
+            let hora = l.split_once('T').map_or("", |(_, h)| h).split(['Z', ':', '.']).take(4);
+            let ms = hora.zip([3_600_000, 60_000, 1000, 0]).filter_map(|(n, x)| Some(n.parse::<u64>().ok()? * x)).sum();
+            self.parcial = Sample {
+                uptime_ms: ms,
+                fps,
+                frame_ms: antes(l, " ms/frame").unwrap_or(0.0),
+                prep_ms: antes(l, " ms preparing").unwrap_or(0.0),
+                gpu_ms: antes(l, " ms on the GPU").unwrap_or(0.0),
+                gpu_busy_pct: depois(l, "the card about ").unwrap_or(0.0),
+                draws: antes(l, " draws/frame").unwrap_or(0.0) as u64,
+                pipelines_compiling: antes(l, " being made)").unwrap_or(0.0) as u64,
+                ..self.parcial.clone()
+            };
+            if self.samples.len() >= MAX_SAMPLES {
+                self.samples.pop_front();
+            }
+            self.samples.push_back(self.parcial.clone());
+        } else if l.contains("card memory, the system's count") {
+            let gb = |v: Option<f64>| v.map(|mb| mb / 1024.0);
+            self.parcial.vram_used_gb = gb(depois(l, "own in use "));
+            self.parcial.vram_budget_gb = gb(depois(l, "a budget of "));
+            self.parcial.shared_vram_gb = gb(depois(l, "with the card in use "));
+            self.completar_ultima();
+        } else if let Some(mb) = depois(l, "memory: process ").filter(|_| l.contains(" MB private")) {
+            self.parcial.ram_gb = mb / 1024.0;
+            self.completar_ultima();
+        }
+    }
+
+    fn completar_ultima(&mut self) {
+        if let Some(s) = self.samples.back_mut() {
+            *s = self.parcial.clone();
         }
     }
 
@@ -210,7 +283,9 @@ impl LiveTelemetry {
         if s.pipelines_compiling > 0 || s.pipelines_queued > 0 {
             return "Compilação de pipelines em andamento";
         }
-        if s.shared_vram_gb.is_some_and(|sh| sh >= 0.5) {
+        // Um pouco de memória compartilhada é normal: só pesa com a da placa cheia.
+        let cheia = s.vram_used_gb.zip(s.vram_budget_gb).is_none_or(|(usada, limite)| usada >= 0.9 * limite);
+        if cheia && s.shared_vram_gb.is_some_and(|sh| sh >= 0.5) {
             return "Pressão de VRAM (usando memória compartilhada)";
         }
         if s.gpu_ms >= 16.0 || s.gpu_busy_pct >= 92.0 {
@@ -315,6 +390,56 @@ fn sanitize_user_path(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Linhas de uma partida de verdade.
+    #[test]
+    fn tira_os_numeros_do_registro_do_motor() {
+        let mut tel = LiveTelemetry::default();
+        for l in [
+            "2026-12-23T04:31:26.010486Z  INFO larp_gpu::pipeline::make: pipelines: every queued one is made, the title gets its input made=2688 resident_graphics=3 left_to_draw=115933",
+            "2026-12-23T05:11:58.590475Z  INFO larp_gpu::host: times between presents over 100 frames: shortest 8.7 ms, median 57.2, 95th percentile 66.1, 99th 96.1, longest 284.3; change from one to the next: median 1.2 ms, 95th percentile 26.7, largest 232.3; 90th percentile 65.6 ms",
+            "2026-12-23T05:11:58.590520Z  INFO larp_gpu::host: 19.3 fps, 51.9 ms/frame (6.7 ms preparing: copies 0.0 ms 0.2 MB; 7.4 ms on the GPU; 0.0 ms copying back 0.0 MB), 1784 draws/frame; dropped per frame: 0 without a host pipeline (2 being made), 285 indirect executions; the card about 73% busy",
+            "2026-12-23T05:11:58.590545Z  INFO larp_gpu::host:   card memory, the system's count: the card's own in use 7698 MB of a budget of 7816 MB, the PC's shared with the card in use 641 MB of 14980 MB",
+            "2026-12-23T05:11:58.590600Z  INFO larp_gpu::shadow: memory: process 9216 MB private and resident; host copies of title memory 3 alive 175 MB",
+            "2026-12-23T05:11:59.622080Z  INFO larp_gpu::host: the card's clock per frame: nothing of ours queued 0.0 ms (the card about 100% busy by this count)",
+        ] {
+            tel.ler_numeros(l);
+        }
+        assert_eq!(tel.samples.len(), 1);
+        let s = tel.latest().unwrap();
+        assert_eq!((s.fps, s.frame_ms, s.prep_ms, s.gpu_ms, s.gpu_busy_pct), (19.3, 51.9, 6.7, 7.4, 73.0));
+        assert_eq!((s.p1_low_ms, s.longest_ms, s.draws, s.pipelines_compiling), (Some(96.1), Some(284.3), 1784, 2));
+        assert_eq!((s.vram_used_gb, s.shared_vram_gb, s.ram_gb), (Some(7698.0 / 1024.0), Some(641.0 / 1024.0), 9.0));
+        assert_eq!((s.uptime_ms, s.pipelines_ready), (((5 * 60 + 11) * 60 + 58) * 1000, 2688));
+    }
+
+    #[test]
+    fn registro_lido_aos_pedacos_nao_perde_linha() {
+        let p = std::env::temp_dir().join(format!("acontese-registro-{}.log", std::process::id()));
+        let mut tel = LiveTelemetry::default();
+        std::fs::write(&p, "Acontese 1, driver: d\nx INFO pipelines: every queued").unwrap();
+        tel.poll_log(&p);
+        assert_eq!((tel.cabecalho.as_str(), tel.shaders_prontos), ("Acontese 1, driver: d", false));
+        std::fs::write(&p, "Acontese 1, driver: d\nx INFO pipelines: every queued one is made made=7\n").unwrap();
+        tel.poll_log(&p);
+        assert!(tel.shaders_prontos && tel.parcial.pipelines_ready == 7);
+        // Outra partida, com o disco cheio: o que não foi gravado não vale como pronto.
+        tel.reset();
+        std::fs::write(&p, "b\nWARN pipeline blobs: an entry was not written\nx pipelines: every queued one is made\n").unwrap();
+        tel.poll_log(&p);
+        let _ = std::fs::remove_file(&p);
+        assert_eq!((tel.cabecalho.as_str(), tel.shaders_prontos), ("b", false));
+    }
+
+    #[test]
+    fn memoria_compartilhada_so_pesa_com_a_placa_cheia() {
+        let mut tel = LiveTelemetry::default();
+        let folgada = Sample { vram_used_gb: Some(5.5), vram_budget_gb: Some(7.2), shared_vram_gb: Some(0.6), gpu_busy_pct: 99.0, ..Sample::default() };
+        tel.samples.push_back(folgada.clone());
+        assert!(tel.classificar_gargalo().starts_with("Limitado pela GPU"));
+        tel.samples.push_back(Sample { vram_used_gb: Some(7.0), ..folgada });
+        assert!(tel.classificar_gargalo().starts_with("Pressão de VRAM"));
+    }
 
     #[test]
     fn resumo_usa_ultima_amostra_e_media_da_janela() {

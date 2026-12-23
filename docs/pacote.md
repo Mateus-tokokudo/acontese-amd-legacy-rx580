@@ -1,13 +1,13 @@
-# Pacotes Windows x64
+# Pacotes
 
-Cada release tem três anexos:
-
-| Anexo | Conteúdo |
+| Anexo da release | Conteúdo |
 |---|---|
-| `acontese-amd-legacy-vX.Y.Z-win-x64-completo.zip` | Lançador, motor, dependências gráficas, calibração da RX 580 e licenças |
-| `acontese-amd-legacy-vX.Y.Z-fontes.zip` | Código-fonte completo do lançador e do motor, com os shaders substitutos |
+| `Instalar-AconteseAMDLegacy-X.Y.Z.exe` | Instalador para Windows: lançador, motor, dependências gráficas, RADV experimental, calibração e licenças |
+| `Instalar-AconteseAMDLegacy-X.Y.Z-linux-x64` | Instalador para Linux: lançador, motor, dependências gráficas, calibração e licenças |
+| `acontese-amd-legacy-vX.Y.Z-fontes.zip` | Código-fonte completo do lançador e do motor, com os shaders substitutos e os patches do RADV |
 | `vkd3d-proton-3.2-rx580-vX.Y.Z-fontes-correspondentes.zip` | vkd3d-proton modificado, com submódulos |
+| `indiano-mod-v1.0-acontese-X.Y.Z.zip` | Mod menu opcional. O lançador o baixa daqui e confere os arquivos |
 
-O pacote completo é extraído na pasta do jogo e acrescenta `AconteseAMDLegacy.exe`, o `LEIA-ME` e a subpasta `AconteseAMDLegacy`. Nenhum desses nomes coincide com um arquivo do jogo. O pacote não contém arquivos do jogo, saves, imagens, logs, caches nem mod menus.
+O instalador é o próprio lançador com um ZIP colado no fim e um rodapé de 64 bytes com os tamanhos e a soma BLAKE3 do ZIP. Ele acrescenta à pasta do jogo o executável e a subpasta `AconteseAMDLegacy`, com a lista do que pôs em `instalado.txt`. A desinstalação só apaga o que está nessa lista, os shaders e os registros. Nenhum desses nomes coincide com um arquivo do jogo. O instalador não contém arquivos do jogo, saves, imagens, registros nem caches.
 
-As DLLs e o motor compilado não entram no Git. O motor e os substitutos gráficos contêm dados específicos do título e ficam só nos anexos. O atualizador do lançador continua desativado. [Configuração e migração](configuracao.md)
+As DLLs e o motor compilado não entram no Git. O motor e os substitutos gráficos contêm dados específicos do título e ficam só nos anexos. O INDIANO MOD é distribuído à parte, pelo IBLGROUP, sem o código-fonte. [Configuração e migração](configuracao.md)

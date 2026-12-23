@@ -12,6 +12,8 @@ use crate::{config, launch, net, setup};
 
 /// O repositório das Releases (vazio quando desativado).
 pub const REPO: &str = "";
+/// A página do projeto, para os botões do Sobre.
+pub const PAGINA: &str = "https://git.gtahub.st/baianoleek2/acontese-amd-legacy";
 const PREFIXO_PACOTE: &str = "acontese-amd-legacy-v";
 const SUFIXO_PACOTE: &str = "-win-x64.zip";
 
@@ -384,6 +386,30 @@ pub fn assinar_pacote(zip: &Path, chave: &Path) -> Result<PathBuf, String> {
     Ok(saida)
 }
 
+/// No Linux o lançador só calcula SHA-256; pacotes assinados são assunto do Windows.
+#[cfg(not(windows))]
+mod cng {
+    const SO_WINDOWS: &str = "a assinatura de pacotes só existe no Windows";
+
+    pub fn sha256(dados: &[u8]) -> Result<[u8; 32], String> {
+        use sha2::Digest;
+        Ok(sha2::Sha256::digest(dados).into())
+    }
+    pub fn gerar() -> Result<(Vec<u8>, Vec<u8>), String> {
+        Err(SO_WINDOWS.to_owned())
+    }
+    pub fn assinar(_privada: &[u8], _hash: &[u8; 32]) -> Result<Vec<u8>, String> {
+        Err(SO_WINDOWS.to_owned())
+    }
+    pub fn publica_valida(_publica: &[u8]) -> bool {
+        false
+    }
+    pub fn verificar(_publica: &[u8], _hash: &[u8; 32], _assinatura: &[u8]) -> bool {
+        false
+    }
+}
+
+#[cfg(windows)]
 mod cng {
     use windows_sys::Win32::Security::Cryptography::{
         BCRYPT_ALG_HANDLE, BCRYPT_ECCPRIVATE_BLOB, BCRYPT_ECCPUBLIC_BLOB, BCRYPT_ECDSA_P256_ALGORITHM, BCRYPT_KEY_HANDLE,
@@ -548,6 +574,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "a assinatura de pacotes só existe no Windows")]
     fn pacote_manual_exige_versao_nova_e_assinatura() {
         let pasta = std::env::temp_dir().join(format!("acontese-manual-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&pasta);
@@ -585,6 +612,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "a assinatura de pacotes só existe no Windows")]
     fn assinatura_da_cng() {
         let (privada, publica) = cng::gerar().unwrap();
         let (_, outra) = cng::gerar().unwrap();

@@ -94,6 +94,8 @@ pub mod ic {
     pub const ABRIR: &str = "\u{E8A7}";
     pub const ARQUIVO: &str = "\u{E8E5}";
     pub const SALVAR: &str = "\u{E74E}";
+    pub const GLOBO: &str = "\u{E774}";
+    pub const CIMA: &str = "\u{E70E}";
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,7 +159,7 @@ pub fn titulo_secao(gfx: &Gfx, x: f32, y: f32, w: f32, icone: &str, titulo: &str
         gfx.texto_meio(icone, Estilo::IconeP, Ret::new(x, y, 16.0, 18.0), Alinha::Esq, ROSA);
         tx += 22.0;
     }
-    gfx.texto_meio(&titulo.to_uppercase(), Estilo::Secao, Ret::new(tx, y, w - (tx - x), 18.0), Alinha::Esq, TEXTO_SUAVE);
+    gfx.texto_meio(&crate::i18n::maiusculas(titulo), Estilo::Secao, Ret::new(tx, y, w - (tx - x), 18.0), Alinha::Esq, TEXTO_SUAVE);
 }
 
 fn cores_botao(estilo: EstiloBotao, hover: bool) -> (Cor, Cor, Cor) {
@@ -459,7 +461,7 @@ pub fn caixa_kpi(gfx: &Gfx, r: Ret, rotulo: &str, valor: &str, unidade: &str, co
     gfx.arredondado(r, 12.0, Cor(0.0, 0.0, 0.0, 0.3));
     gfx.contorno(r, 12.0, BORDA, 1.0);
     gfx.arredondado(Ret::new(r.x + 14.0, r.y, (r.w - 28.0).max(4.0), 2.0), 1.0, cor.a(0.85));
-    gfx.texto(&rotulo.to_uppercase(), Estilo::Mini, Ret::new(r.x + 12.0, r.y + 10.0, r.w - 24.0, 14.0), Alinha::Esq, TEXTO_SUAVE);
+    gfx.texto(&crate::i18n::maiusculas(rotulo), Estilo::Mini, Ret::new(r.x + 12.0, r.y + 10.0, r.w - 24.0, 14.0), Alinha::Esq, TEXTO_SUAVE);
     let (vw, _) = gfx.medir(valor, Estilo::Kpi);
     let vw = vw.min(r.w - 24.0);
     gfx.texto(valor, Estilo::Kpi, Ret::new(r.x + 12.0, r.y + 24.0, vw + 4.0, 34.0), Alinha::Esq, clarear(cor, 0.2));

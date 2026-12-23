@@ -1,8 +1,6 @@
-//! Autodetecção de hardware (GPU/VRAM via DXGI, RAM via GlobalMemoryStatusEx,
-//! CPU, versão do Windows 10/11 via RtlGetVersion e status do NVIDIA Shader Heap
-//! via `larp.exe nv-profile`).
+//! O hardware pelo Windows: GPU/VRAM e driver por DXGI, RAM por GlobalMemoryStatusEx, versão por RtlGetVersion e o
+//! NVIDIA Shader Heap por `larp.exe nv-profile`.
 
-use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, mpsc};
@@ -14,73 +12,8 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::core::Interface;
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GpuVendor {
-    Nvidia,
-    Amd,
-    Intel,
-    Outro,
-}
-
-impl GpuVendor {
-    pub fn nome(self) -> &'static str {
-        match self {
-            GpuVendor::Nvidia => "NVIDIA",
-            GpuVendor::Amd => "AMD",
-            GpuVendor::Intel => "Intel",
-            GpuVendor::Outro => "Outro",
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ShaderHeapStatus {
-    Desconhecido,
-    PadraoDriver,
-    Configurado(u32),
-}
-
-#[derive(Clone, Debug)]
-pub struct HardwareInfo {
-    pub gpu_nome: String,
-    pub vendor: GpuVendor,
-    pub driver_version: String,
-    pub gpu_temp_c: Option<u32>,
-    pub vram_mb: u64,
-    pub ram_total_mb: u64,
-    pub cpu_threads: usize,
-    pub win_major: u32,
-    pub win_build: u32,
-    pub shader_heap: ShaderHeapStatus,
-    pub gpu_upload_suportado: bool,
-}
-
-impl HardwareInfo {
-    pub fn is_windows_10(&self) -> bool {
-        self.win_major == 10 && self.win_build < 22000
-    }
-
-    pub fn os_label(&self) -> String {
-        if self.win_build >= 22000 {
-            format!("Windows 11 (build {})", self.win_build)
-        } else if self.win_build > 0 {
-            format!("Windows 10 (build {})", self.win_build)
-        } else {
-            "Windows".to_owned()
-        }
-    }
-
-    pub fn heap_recomendado_mb(&self) -> u32 {
-        if self.vram_mb >= 10_000 { 2048 } else { 1024 }
-    }
-
-    pub fn perfil_recomendado(&self) -> &'static str {
-        // Acontese AMD Legacy: o perfil RX 580 Qualidade (1080p) é o padrão recomendado.
-        "rx580_qualidade_1080p"
-    }
-}
+use super::{GpuVendor, HardwareInfo, ShaderHeapStatus};
+use crate::sistema::sem_janela;
 
 pub fn detectar(engine: &Path, logs_dir: &Path) -> HardwareInfo {
     let adapter = detectar_gpu();
@@ -89,12 +22,7 @@ pub fn detectar(engine: &Path, logs_dir: &Path) -> HardwareInfo {
         |(adapter, desc)| {
             let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
             let nome = String::from_utf16_lossy(&desc.Description[..end]).trim().to_owned();
-            let vendor = match desc.VendorId {
-                0x10DE => GpuVendor::Nvidia,
-                0x1002 => GpuVendor::Amd,
-                0x8086 => GpuVendor::Intel,
-                _ => GpuVendor::Outro,
-            };
+            let vendor = GpuVendor::do_pci(desc.VendorId);
             let vram_mb = (desc.DedicatedVideoMemory as u64) >> 20;
             (nome, vendor, vram_mb, detectar_driver(adapter, vendor))
         },
@@ -120,6 +48,8 @@ pub fn detectar(engine: &Path, logs_dir: &Path) -> HardwareInfo {
     HardwareInfo {
         gpu_nome,
         vendor,
+        device_id: adapter.as_ref().map_or(0, |(_, d)| d.DeviceId),
+        sistema: rotulo_windows(win_major, win_build),
         driver_version,
         gpu_temp_c: consultar_temp_gpu(),
         vram_mb,
@@ -149,6 +79,13 @@ fn detectar_gpu() -> Option<(IDXGIAdapter1, DXGI_ADAPTER_DESC1)> {
         }
         best
     }
+}
+
+/// Código PCI, versão do driver e memória (MB) da placa principal.
+pub fn placa_e_driver() -> (u32, String, u64) {
+    detectar_gpu().map_or_else(Default::default, |(a, d)| {
+        (d.DeviceId, detectar_driver(&a, GpuVendor::do_pci(d.VendorId)), (d.DedicatedVideoMemory >> 20) as u64)
+    })
 }
 
 fn detectar_driver(adapter: &IDXGIAdapter1, vendor: GpuVendor) -> String {
@@ -222,9 +159,8 @@ fn ler_temperatura(device_id: u32) -> Option<u32> {
         return None;
     }
     let sistema = std::ffi::OsString::from_wide(&dir[..n]);
-    let mut child = Command::new(Path::new(&sistema).join("nvidia-smi.exe"))
+    let mut child = sem_janela(&mut Command::new(Path::new(&sistema).join("nvidia-smi.exe")))
         .args(["--query-gpu=pci.device_id,temperature.gpu", "--format=csv,noheader,nounits"])
-        .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
@@ -274,6 +210,14 @@ fn detectar_ram_mb() -> u64 {
     }
 }
 
+fn rotulo_windows(major: u32, build: u32) -> String {
+    match build {
+        22000.. => format!("Windows 11 (build {build})"),
+        1.. if major == 10 => format!("Windows 10 (build {build})"),
+        _ => "Windows".to_owned(),
+    }
+}
+
 fn detectar_windows() -> (u32, u32) {
     #[repr(C)]
     struct OsVersionInfoW {
@@ -305,9 +249,8 @@ fn detectar_windows() -> (u32, u32) {
 }
 
 pub fn consultar_nv_profile(engine: &Path) -> ShaderHeapStatus {
-    let out = Command::new(engine)
+    let out = sem_janela(&mut Command::new(engine))
         .arg("nv-profile")
-        .creation_flags(CREATE_NO_WINDOW)
         .output();
     let Ok(out) = out else { return ShaderHeapStatus::Desconhecido };
     let text = format!(

@@ -129,7 +129,7 @@ pub fn game_opt(chave: &str) -> Option<&'static GameOpt> {
 /// Os valores possíveis da opção `chave`, na ordem em que aparecem.
 pub fn lista(chave: &str) -> &'static [&'static str] {
     match chave {
-        "language" => &["pt-BR", "en", "es", "fr", "de", "pl", "tr", "zh-CN", "zh-TW", "default"],
+        "language" => &["pt-BR", "en", "es", "fr", "ru", "ar", "tr", "de", "it", "pl", "zh-CN", "zh-TW", "default"],
         "engine_channel" => &["auto", "nvidia", "amd"],
         "console" => &["series-s", "series-x"],
         "resolution" => &["default", "1280x720", "1664x936", "1920x1080", "2560x1440", "3440x1440", "3840x2160"],
@@ -340,7 +340,10 @@ pub fn rotulo(chave: &str, valor: &str) -> String {
         ("language", "en") => Some("English"),
         ("language", "es") => Some("Español"),
         ("language", "fr") => Some("Français"),
+        ("language", "ru") => Some("Русский"),
+        ("language", "ar") => Some("العربية"),
         ("language", "de") => Some("Deutsch"),
+        ("language", "it") => Some("Italiano"),
         ("language", "pl") => Some("Polski"),
         ("language", "tr") => Some("Türkçe"),
         ("language", "zh-CN") => Some("中文 (简体)"),
@@ -349,7 +352,7 @@ pub fn rotulo(chave: &str, valor: &str) -> String {
         ("console", "series-x") => Some("Series X"),
         ("engine_channel", "auto") => Some("Automático (GPU)"),
         ("engine_channel", "nvidia") => Some("NVIDIA"),
-        ("engine_channel", "amd") => Some("AMD (WIP)"),
+        ("engine_channel", "amd") => Some("AMD"),
         ("display_mode", "windowed") => Some("Janela"),
         ("display_mode", "borderless" | "fullscreen") => Some("Sem bordas"),
         ("upscaler" | "frame_generator", "dlss") => Some("DLSS"),

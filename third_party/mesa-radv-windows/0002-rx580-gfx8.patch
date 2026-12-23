@@ -1,0 +1,644 @@
+diff --git a/src/amd/vulkan/winsys/wddm2/radv_wddm2_bo.c b/src/amd/vulkan/winsys/wddm2/radv_wddm2_bo.c
+index a12ef9a..b5c6726 100644
+--- a/src/amd/vulkan/winsys/wddm2/radv_wddm2_bo.c
++++ b/src/amd/vulkan/winsys/wddm2/radv_wddm2_bo.c
+@@ -202,6 +202,15 @@ radv_wddm2_fill_alloc_heaps(enum radeon_bo_domain initial_domain, enum radeon_bo
+          radv_wddm2_add_alloc_heap(bo_info, &heap_count, ALLOC_HEAP_INVISIBLE);
+       if (!(flags & RADEON_FLAG_NO_CPU_ACCESS))
+          radv_wddm2_add_alloc_heap(bo_info, &heap_count, ALLOC_HEAP_LOCAL);
++
++      /* Let the kernel demote VRAM to write-combined system memory when VRAM is full, as amdgpu
++       * does (and as AMD's driver asks for: it repeats the VRAM heap before the fallback). Without
++       * it, going over the budget fails instead of just being slow.
++       */
++      if (heap_count == 1)
++         bo_info->heaps[heap_count++] = bo_info->heaps[0];
++      if (!(initial_domain & RADEON_DOMAIN_GTT))
++         radv_wddm2_add_alloc_heap(bo_info, &heap_count, ALLOC_HEAP_GART_USWC);
+    }
+ 
+    if ((initial_domain & RADEON_DOMAIN_GTT) || initial_domain == 0) {
+@@ -241,6 +250,7 @@ radv_wddm2_fill_alloc_pdata(uint64_t size, unsigned alignment, enum radeon_bo_do
+    entry->bo_info.va_addr = address;
+    entry->bo_info.flags2 = 0x1000000;
+    radv_wddm2_fill_alloc_heaps(initial_domain, flags, cpu_ptr != NULL, &entry->bo_info);
++   entry->bo_info._unknown[0] = entry->bo_info.heaps[0]; /* preferred heap, as captured on Polaris */
+ 
+    /* Shareable buffers are described as a linear 1D surface. */
+    if (!(flags & RADEON_FLAG_NO_INTERPROCESS_SHARING)) {
+@@ -326,7 +336,11 @@ radv_wddm2_destroy_resource(struct radv_wddm2_winsys *ws, D3DKMT_HANDLE resource
+    return WDDM2_DISPATCH(DestroyAllocation2(&destroy));
+ }
+ 
+-/* Raises *paging_fence_value to the paging fence value to wait for. */
++/* Raises *paging_fence_value to the paging fence value to wait for.
++ *
++ * Not MustSucceed: it puts the device in the error state when there is not enough memory, while the
++ * callers can report VK_ERROR_OUT_OF_DEVICE_MEMORY. CantTrimFurther is what AMD's driver uses.
++ */
+ static NTSTATUS
+ radv_wddm2_make_allocation_resident(struct radv_wddm2_winsys *ws, D3DKMT_HANDLE handle, uint64_t *paging_fence_value)
+ {
+@@ -336,7 +350,7 @@ radv_wddm2_make_allocation_resident(struct radv_wddm2_winsys *ws, D3DKMT_HANDLE
+       .AllocationList = &handle,
+       .Flags =
+          {
+-            .MustSucceed = 1,
++            .CantTrimFurther = 1,
+          },
+    };
+    NTSTATUS status = WDDM2_DISPATCH(MakeResident(&make_resident));
+@@ -638,6 +652,7 @@ radv_wddm2_bo_create_internal(struct radeon_winsys *_ws, uint64_t size, unsigned
+       entry->bo_info.flags = override->flags;
+       entry->bo_info.priority = override->priority;
+       entry->bo_info.flags2 = override->flags2;
++      entry->bo_info._unknown[0] = override->heaps[0];
+       memcpy(entry->bo_info.heaps, override->heaps, sizeof(entry->bo_info.heaps));
+       entry->usage = override->usage;
+    }
+@@ -945,7 +960,7 @@ radv_wddm2_bo_from_handle(struct radeon_winsys *_ws, void *handle, unsigned prio
+     * with an unknown swizzle mode, which includes all of them on GFX12, the metadata stays empty:
+     * the BO can still back buffers, but D3D12 resources can't be imported as images.
+     */
+-   const int sw_mode = has_surf && ws->gpu_info.gfx_level < GFX12 ? radv_wddm2_sw_mode(surf->swizzle_mode) : -1;
++   const int sw_mode = has_surf && ws->gpu_info.gfx_level >= GFX9 && ws->gpu_info.gfx_level < GFX12 ? radv_wddm2_sw_mode(surf->swizzle_mode) : -1;
+    if (sw_mode >= 0) {
+       bo->md.metadata_type = RADEON_METADATA_TYPE_KMW;
+       bo->md.u.gfx9.swizzle_mode = sw_mode;
+diff --git a/src/amd/vulkan/winsys/wddm2/radv_wddm2_bo.h b/src/amd/vulkan/winsys/wddm2/radv_wddm2_bo.h
+index 6794242..daa72ba 100644
+--- a/src/amd/vulkan/winsys/wddm2/radv_wddm2_bo.h
++++ b/src/amd/vulkan/winsys/wddm2/radv_wddm2_bo.h
+@@ -31,11 +31,13 @@
+ #include "radv_wddm2_winsys.h"
+ 
+ /* GPU VA layout: the 32-bit heap (RADEON_FLAG_32BIT) is [4 GiB, 8 GiB), the general heap is
+- * [8 GiB, 48 TiB) and the replay heap (RADEON_FLAG_REPLAYABLE) is the 16 GiB right above it.
++ * [8 GiB, 448 GiB) and the replay heap (RADEON_FLAG_REPLAYABLE) is the 16 GiB right above it.
++ *
++ * Local Polaris port: GFX8 only has a 40-bit VA space (1 TiB), instead of the 48 bits of GFX9+.
+  */
+ #define RADV_WDDM2_HEAP_START        0x0000000200000000ull
+ #define RADV_WDDM2_32BIT_HEAP_START  0x0000000100000000ull
+-#define RADV_WDDM2_REPLAY_HEAP_START 0x0000300000000000ull
++#define RADV_WDDM2_REPLAY_HEAP_START 0x0000007000000000ull
+ #define RADV_WDDM2_REPLAY_HEAP_SIZE  (4ull << 32)
+ 
+ /* All the heaps above are below this VA bit, so it is clear in every address they hand out. The
+@@ -43,7 +45,7 @@
+  * residency buffers a "HIGH" alias, like the half of the VA space the amdgpu kernel driver reserves
+  * for it.
+  */
+-#define RADV_WDDM2_PRT_WA_CONTROL_BIT 46
++#define RADV_WDDM2_PRT_WA_CONTROL_BIT 39
+ 
+ struct radv_wddm2_bo {
+    struct radeon_winsys_bo base;
+diff --git a/src/amd/vulkan/winsys/wddm2/radv_wddm2_cs.c b/src/amd/vulkan/winsys/wddm2/radv_wddm2_cs.c
+index 592b1f6..2e44051 100644
+--- a/src/amd/vulkan/winsys/wddm2/radv_wddm2_cs.c
++++ b/src/amd/vulkan/winsys/wddm2/radv_wddm2_cs.c
+@@ -308,6 +308,16 @@ radv_wddm2_queue_init(struct radv_wddm2_winsys *ws, enum amd_ip_type hw_ip, enum
+       .flags = 0x100000,
+       .section_size = 0x168,
+    };
++   uint32_t create_context_pdd_size = sizeof(create_context_pdd);
++
++   /* On Polaris (driver 31.0.21923.11000), AMD's driver only passes the 0x40-byte header, without flags
++    * (and with the engine id in dw14 for compute, like on RDNA2).
++    */
++   if (ws->gpu_info.gfx_level < GFX9) {
++      create_context_pdd.flags = 0;
++      create_context_pdd.section_size = 0;
++      create_context_pdd_size = 0x40;
++   }
+ 
+    if (ws->hw_sch_enabled) {
+       /* Hardware scheduling (HAGS): the values AMD's driver uses on RDNA3. */
+@@ -335,7 +345,7 @@ radv_wddm2_queue_init(struct radv_wddm2_winsys *ws, enum amd_ip_type hw_ip, enum
+             .DisableGpuTimeout = !ws->hw_sch_enabled && hw_ip != AMD_IP_GFX,
+          },
+       .pPrivateDriverData = &create_context_pdd,
+-      .PrivateDriverDataSize = sizeof(create_context_pdd),
++      .PrivateDriverDataSize = create_context_pdd_size,
+       .ClientHint = D3DKMT_CLIENTHINT_VULKAN,
+    };
+ 
+@@ -628,7 +638,7 @@ radv_wddm2_submit_add_cs(struct radv_wddm2_ctx *ctx, const struct radv_wddm2_que
+    } else if (type == RADV_CS_DUMP_TYPE_PREAMBLE_IBS) {
+       flags = 0xc;
+    } else if (type == RADV_CS_DUMP_TYPE_POSTAMBLE_IBS) {
+-      flags = 0x104;
++      flags = ctx->ws->gpu_info.gfx_level < GFX9 ? 0x204 : 0x104; /* 0x204 captured on Polaris. */
+    } else if (cs->hw_ip == AMD_IP_COMPUTE && !ctx->ws->hw_sch_enabled) {
+       flags = 0x4; /* Software-scheduled compute, as AMD's driver sets it on RDNA2. */
+    }
+diff --git a/src/amd/vulkan/winsys/wddm2/radv_wddm2_winsys.c b/src/amd/vulkan/winsys/wddm2/radv_wddm2_winsys.c
+index e3c4e1a..bf77aa0 100644
+--- a/src/amd/vulkan/winsys/wddm2/radv_wddm2_winsys.c
++++ b/src/amd/vulkan/winsys/wddm2/radv_wddm2_winsys.c
+@@ -166,6 +166,41 @@ struct PACKED radv_wddm2_umd_gpu_props {
+    uint32_t unk20[525];
+ };
+ 
++/* GFX8 layout of the part of the 17248-byte blob that describes the shader engines: the tiling tables
++ * that GFX9 removed shift everything after gb_addr_cfg. The fields before it and after the caches are
++ * where radv_wddm2_umd_gpu_props has them. Checked on a Polaris 10 (1002:6fdf, driver 31.0.21923.11000)
++ * against the polaris10 registers of amdgpu_devices.c.
++ */
++struct PACKED radv_wddm2_umd_gpu_props_gfx8 {
++   struct radv_wddm2_umd_private_header header;
++   uint32_t unk0[768];
++   uint32_t mc_arb_ramcfg;
++   uint32_t gb_addr_cfg;
++   uint32_t pa_sc_raster_config;
++   uint32_t unk1;
++   uint32_t gb_tile_mode[32];
++   uint32_t unk2[17];
++   uint32_t gb_macro_tile_mode[16];
++   uint32_t pa_sc_raster_config_1;
++   uint32_t cu_bitmap[4];
++   uint32_t unk3[2];
++   uint32_t rb_bitmap[4];
++   uint32_t num_shader_visible_vgprs;
++   uint32_t wave_front_size;
++   uint32_t num_shader_engines;
++   uint32_t num_active_rb_per_se;
++   uint32_t num_shader_arrays_per_engine;
++   uint32_t num_cu_per_sa;
++   uint32_t unk4[2];
++   uint32_t num_tcc_blocks;
++   uint32_t max_gs_waves_per_vgt;
++   uint32_t unk5;
++   uint32_t gs_vgt_table_depth;
++   uint32_t gs_prim_buffer_depth;
++   uint32_t unk6[2851];
++};
++
++static_assert(sizeof(struct radv_wddm2_umd_gpu_props_gfx8) == 17248, "the request size selects the blob");
+ static_assert(sizeof(struct radv_wddm2_umd_private_header) == 2400, "UMD private data header size");
+ static_assert(sizeof(struct radv_wddm2_umd_basic_props) == 3008, "the request size selects the blob");
+ static_assert(sizeof(struct radv_wddm2_umd_gpu_props) == 17248, "the request size selects the blob");
+@@ -242,7 +277,7 @@ radv_wddm2_find_nodes(struct radv_wddm2_winsys *ws, const struct vk_dx_adapter_i
+    if (NT_SUCCESS(WDDM2_DISPATCH(QueryStatistics(&stats))))
+       node_count = stats.QueryResult.AdapterInformation.NodeCount;
+ 
+-   bool found_gfx = false, found_compute = false;
++   bool found_gfx = false, found_compute = false, found_compute0 = false;
+    ws->high_priority_compute_node = UINT32_MAX;
+    for (uint32_t i = 0; i < node_count; i++) {
+       D3DKMT_NODEMETADATA metadata = {
+@@ -254,6 +289,13 @@ radv_wddm2_find_nodes(struct radv_wddm2_winsys *ws, const struct vk_dx_adapter_i
+       if (!found_gfx && metadata.NodeData.EngineType == DXGK_ENGINE_TYPE_3D) {
+          ws->gfx_node = i;
+          found_gfx = true;
++      } else if (!found_compute0 && metadata.NodeData.EngineType == DXGK_ENGINE_TYPE_OTHER &&
++                 !wcscmp(metadata.NodeData.FriendlyName, L"Compute 0")) {
++         /* The engine id in the context private data (5) is the one of "Compute 0". Polaris lists
++          * "Compute 3" (engine 0x19) first.
++          */
++         ws->compute_node = i;
++         found_compute = found_compute0 = true;
+       } else if (!found_compute && metadata.NodeData.EngineType == DXGK_ENGINE_TYPE_OTHER &&
+                  !wcsncmp(metadata.NodeData.FriendlyName, L"Compute ", 8)) {
+          ws->compute_node = i;
+@@ -287,6 +329,12 @@ static bool
+ radv_wddm2_get_gfx_ip_version(uint32_t family, uint32_t external_rev, uint32_t *major, uint32_t *minor)
+ {
+    switch (family) {
++   case FAMILY_VI: /* Only Polaris 10 (GC 8.0), the one the GFX8 blob layout was checked on */
++      if (!ASICREV_IS(external_rev, POLARIS10))
++         return false;
++      *major = 8;
++      *minor = 0;
++      return true;
+    case FAMILY_AI: /* Vega10 GC 9.0.1, Vega12 GC 9.2.1, Vega20 GC 9.4.0 (not the compute-only MI100+) */
+       if (!ASICREV_IS(external_rev, VEGA10) && !ASICREV_IS(external_rev, VEGA12) &&
+           !ASICREV_IS(external_rev, VEGA20))
+@@ -360,6 +408,8 @@ static uint32_t
+ radv_wddm2_get_vram_type(uint32_t kmd_type, bool verbose)
+ {
+    switch (kmd_type) {
++   case 2:
++      return AMDGPU_VRAM_TYPE_GDDR5;
+    case 6:
+       return AMDGPU_VRAM_TYPE_GDDR6;
+    default:
+@@ -441,6 +491,20 @@ radv_wddm2_fill_gpu_info(struct radv_wddm2_winsys *ws, const struct vk_dx_adapte
+       return STATUS_NOT_SUPPORTED;
+    }
+ 
++   const bool is_gfx8 = gfx_ip_major == 8;
++   struct radv_wddm2_umd_gpu_props_gfx8 gfx8;
++   memcpy(&gfx8, &props, sizeof(gfx8));
++
++   /* The layout is reverse-engineered: refuse the adapter rather than guess if it doesn't look right. */
++   if (is_gfx8 && (gfx8.gb_addr_cfg != 0x22011003 || gfx8.mc_arb_ramcfg != 0x60a2 || gfx8.wave_front_size != 64 ||
++                   gfx8.num_shader_visible_vgprs != 256 || gfx8.num_shader_engines != 4 ||
++                   gfx8.num_shader_arrays_per_engine != 1 || gfx8.pa_sc_raster_config != 0x16000012 ||
++                   gfx8.pa_sc_raster_config_1 != 0x2a || props.va_end != 0xffffffffffull)) {
++      if (verbose)
++         fprintf(stderr, "radv/wddm2: unexpected layout of the GFX8 private adapter info.\n");
++      return STATUS_NOT_SUPPORTED;
++   }
++
+    struct drm_amdgpu_info_hw_ip hw_ip_gfx = {
+       .hw_ip_version_major = gfx_ip_major,
+       .hw_ip_version_minor = gfx_ip_minor,
+@@ -478,6 +542,11 @@ radv_wddm2_fill_gpu_info(struct radv_wddm2_winsys *ws, const struct vk_dx_adapte
+     */
+    dev.max_engine_clock = props.max_engine_clock_khz;
+    dev.max_memory_clock = props.max_memory_clock_khz;
++   if (is_gfx8) {
++      /* In units of 10 kHz here. */
++      dev.max_engine_clock *= 10;
++      dev.max_memory_clock *= 10;
++   }
+ 
+    /* Shader engines */
+    dev.num_shader_engines = props.num_shader_engines;
+@@ -525,12 +594,48 @@ radv_wddm2_fill_gpu_info(struct radv_wddm2_winsys *ws, const struct vk_dx_adapte
+       }
+    }
+ 
+-   /* Only gb_addr_config is known: set it and num_tile_pipes like ac_fill_tiling_info() does on GFX9+. */
+-   info->gb_addr_config = props.gb_addr_cfg;
+-   info->num_tile_pipes = 1 << G_0098F8_NUM_PIPES(info->gb_addr_config);
++   struct amdgpu_gpu_info amdinfo = {0};
++   if (is_gfx8) {
++      dev.num_shader_engines = gfx8.num_shader_engines;
++      dev.num_shader_arrays_per_engine = gfx8.num_shader_arrays_per_engine;
++      dev.wave_front_size = gfx8.wave_front_size;
++      dev.num_shader_visible_vgprs = gfx8.num_shader_visible_vgprs;
++      dev.num_tcc_blocks = gfx8.num_tcc_blocks;
++      dev.max_gs_waves_per_vgt = gfx8.max_gs_waves_per_vgt;
++      dev.gs_vgt_table_depth = gfx8.gs_vgt_table_depth;
++      dev.gs_prim_buffer_depth = gfx8.gs_prim_buffer_depth;
++
++      /* Not in the GFX8 blob, and unused on GFX8: amdgpu reports 0. */
++      dev.tcp_cache_size = 0;
++      dev.num_sqc_per_wgp = 0;
++      dev.sqc_inst_cache_size = 0;
++      dev.sqc_data_cache_size = 0;
++      dev.gl1c_cache_size = 0;
++      dev.gl2c_cache_size = 0;
++      dev.mall_size = 0;
++      dev.pte_fragment_size = 2 * 1024 * 1024;
++
++      memset(dev.cu_bitmap, 0, sizeof(dev.cu_bitmap));
++      memset(dev.cu_ao_bitmap, 0, sizeof(dev.cu_ao_bitmap));
++      for (uint32_t se = 0; se < 4; se++) {
++         dev.cu_bitmap[se][0] = gfx8.cu_bitmap[se];
++         dev.cu_ao_bitmap[se][0] = gfx8.cu_bitmap[se];
++      }
++
++      amdinfo.mc_arb_ramcfg = gfx8.mc_arb_ramcfg;
++      amdinfo.gb_addr_cfg = gfx8.gb_addr_cfg;
++      static_assert(sizeof(amdinfo.gb_tile_mode) == sizeof(gfx8.gb_tile_mode), "tile mode count");
++      static_assert(sizeof(amdinfo.gb_macro_tile_mode) == sizeof(gfx8.gb_macro_tile_mode), "macrotile mode count");
++      memcpy(amdinfo.gb_tile_mode, gfx8.gb_tile_mode, sizeof(amdinfo.gb_tile_mode));
++      memcpy(amdinfo.gb_macro_tile_mode, gfx8.gb_macro_tile_mode, sizeof(amdinfo.gb_macro_tile_mode));
++   } else {
++      /* Only gb_addr_config is known: set it and num_tile_pipes like ac_fill_tiling_info() does on GFX9+. */
++      info->gb_addr_config = props.gb_addr_cfg;
++      info->num_tile_pipes = 1 << G_0098F8_NUM_PIPES(info->gb_addr_config);
++   }
+ 
+-   /* The PCIe link isn't known from the KMD: assume PCIe 4.0 x16. */
+-   dev.pcie_gen = 4;
++   /* The PCIe link isn't known from the KMD: assume PCIe 4.0 x16 (3.0 for Polaris). */
++   dev.pcie_gen = is_gfx8 ? 3 : 4;
+    dev.pcie_num_lanes = 16;
+ 
+    info->has_timeline_syncobj = true;
+@@ -542,6 +647,8 @@ radv_wddm2_fill_gpu_info(struct radv_wddm2_winsys *ws, const struct vk_dx_adapte
+    ac_fill_hw_ip_info(info, &dev, AMD_IP_GFX, &hw_ip_gfx);
+    ac_fill_hw_ip_info(info, &dev, AMD_IP_COMPUTE, &hw_ip_compute);
+    ac_identify_chip(info, &dev);
++   if (is_gfx8)
++      ac_fill_tiling_info(info, &amdinfo);
+    ac_fill_memory_info(info, &dev, &mem);
+    ac_fill_hw_info(info, &dev);
+    ac_fill_feature_info(info, &dev);
+diff --git a/src/compiler/spirv/meson.build b/src/compiler/spirv/meson.build
+index 3fa5601..52e608d 100644
+--- a/src/compiler/spirv/meson.build
++++ b/src/compiler/spirv/meson.build
+@@ -48,36 +48,8 @@ files_libvtn = files(
+ )
+ 
+ 
+-bison_command = []
+-if yacc_is_bison
+-  bison_command = [
+-    prog_bison, '@INPUT@', '--name-prefix=vtn_asm_yy', '--defines=@OUTPUT1@',
+-    '--output=@OUTPUT0@', '-Werror', '-Wcounterexamples'
+-  ]
+-else
+-  bison_command = [
+-    prog_bison, '-o', '@OUTPUT0@', '-p', 'vtn_asm_yy', '-H', '@OUTPUT1@',
+-    '@INPUT@',
+-  ]
+-endif
+-
+-vtn_asm_y = custom_target(
+-  'vtn_asm.y.[ch]',
+-  input: 'vtn_asm.y',
+-  output: ['vtn_asm.y.c', 'vtn_asm.y.h'],
+-  command: bison_command,
+-)
+-files_libvtn += vtn_asm_y
++# Local build: no flex/bison, OpAsmINTEL (OpenCL inline asm) is rejected in vtn_asm.c
+ 
+-vtn_asm_l = custom_target(
+-  'vtn_asm.l.c',
+-  input: 'vtn_asm.l',
+-  output: 'vtn_asm.l.c',
+-  command: [
+-    prog_flex, '-o', '@OUTPUT@', '@INPUT@'
+-  ]
+-)
+-files_libvtn += vtn_asm_l
+ 
+ libvtn = static_library(
+   'vtn',
+diff --git a/src/compiler/spirv/vtn_asm.c b/src/compiler/spirv/vtn_asm.c
+index 83fb13d..3edbc1e 100644
+--- a/src/compiler/spirv/vtn_asm.c
++++ b/src/compiler/spirv/vtn_asm.c
+@@ -8,7 +8,6 @@
+ #include "nir_builder.h"
+ 
+ #include "vtn_private.h"
+-#include "vtn_asm.y.h"
+ 
+ /* An implementation of a simplified nir syntax for inline asm() statements.
+  * The syntax is private to mesa, intended for example to implement cl
+@@ -60,110 +59,6 @@ void
+ vtn_asm_handle_prepass_instruction(struct vtn_builder *b, SpvOp opcode,
+                                    const uint32_t *w, unsigned count)
+ {
+-   if (opcode == SpvOpAsmTargetINTEL) {
+-      /* I don't think much interesting we can do with this now?  spirv-translator
+-       * gives us a target triplet like "spirv64-unknown-unknown", and there does
+-       * not seem to be any way to have asm instructions targetting a specific
+-       * triplit (ie. like spirv64-nir-private or something like that) in clang.
+-       */
+-   } else if (opcode == SpvOpAsmINTEL) {
+-      /* Generate a nir_function from the asm.  An OpAsmCallINTEL will emit a call
+-       * to this function.  We skip the vtn_function indirection because there is
+-       * no traditional function body contained within the spv.
+-       *
+-       * 1: result type  - redundant with both OpAsmCallINTEL and the OpTypeFunction?
+-       * 2: function id  - OpTypeFunction which describes the in/out params of
+-       *                   the __asm__() "call"
+-       * 3: triplet      - refers back to the OpAsmTargetINTEL
+-       * 5+: asm string  - null terminated.. followed by constraints also null
+-       *                   terminated (which I think we can ignore)
+-       */
+-      const struct glsl_type *result_type = vtn_get_type(b, w[1])->type;
+-
+-      struct vtn_type *func_type = vtn_get_type(b, w[3]);
+-      vtn_assert(func_type->return_type->type == result_type);
+-
+-      const char *name = ralloc_asprintf(b, "__asm_%u", w[2]);
+-      nir_function *func = nir_function_create(b->shader, name);
+-
+-      func->should_inline = true;
+-
+-      /* Only expecting "simple" types.. I think.  Otherwise see what
+-       * vtn_cfg_handle_prepass_instruction() does
+-       */
+-      unsigned num_params = func_type->length;
+-      if (func_type->return_type->base_type != vtn_base_type_void)
+-         num_params++;
+-
+-      func->num_params = num_params;
+-      func->params = rzalloc_array(b->shader, nir_parameter, num_params);
+-
+-      unsigned idx = 0;
+-      if (func_type->return_type->base_type != vtn_base_type_void) {
+-         nir_address_format addr_format =
+-            vtn_mode_to_address_format(b, vtn_variable_mode_function);
+-         /* The return value is a regular pointer */
+-         func->params[idx++] = (nir_parameter) {
+-            .num_components = nir_address_format_num_components(addr_format),
+-            .bit_size = nir_address_format_bit_size(addr_format),
+-            .is_return = true,
+-            .type = func_type->return_type->type,
+-         };
+-      }
+-
+-      for (unsigned i = 0; i < func_type->length; i++) {
+-         const struct glsl_type *type = func_type->params[i]->type;
+-
+-         vtn_assert(glsl_type_is_vector_or_scalar(type));
+-         vtn_assert(func_type->params[i]->base_type != vtn_base_type_pointer);
+-
+-         func->params[idx++] = (nir_parameter) {
+-            .num_components = glsl_get_vector_elements(type),
+-            .bit_size = glsl_get_bit_size(type),
+-            .type = type,
+-         };
+-      }
+-
+-      nir_function_impl *impl = nir_function_impl_create(func);
+-      nir_builder nb = nir_builder_at(nir_before_impl(impl));
+-
+-      NIR_VLA_ZERO(nir_def *, params, func->num_params);
+-
+-      /* Pre-populate the input params, so the parser doesn't have to
+-       * deal with the load_params:
+-       */
+-      idx = (func_type->return_type->base_type == vtn_base_type_void) ? 0 : 1;
+-      for (unsigned i = 0; i < func_type->length; i++, idx++) {
+-         params[idx] = nir_load_param(&nb, idx);
+-      }
+-
+-      char *src = (char *)&w[5];
+-      if (vtn_asm_parse(b, &nb, src, params, func->num_params, result_type))
+-         vtn_fail("asm parse failed");
+-
+-      if (!nir_validate_function(func, "asm"))
+-         vtn_fail("invalid asm");
+-
+-      /* If there is a return value, pull it out and generate the store: */
+-      if (func_type->return_type->base_type != vtn_base_type_void) {
+-         vtn_assert(params[0]);
+-         const struct glsl_type *ret_type =
+-            glsl_get_bare_type(func_type->return_type->type);
+-         nir_deref_instr *ret_deref =
+-            nir_build_deref_cast(&nb, nir_load_param(&nb, 0),
+-                                 nir_var_function_temp, ret_type, 0);
+-         nir_store_deref(&nb, ret_deref, params[0], ~0);
+-      }
+-
+-      struct vtn_function *vtn_func = vtn_zalloc(b, struct vtn_function);
+-
+-      list_inithead(&vtn_func->body);
+-      vtn_func->linkage = SpvLinkageTypeMax;
+-      vtn_func->control = SpvFunctionControlInlineMask;
+-      vtn_func->type = func_type;
+-      vtn_func->nir_func = func;
+-
+-      struct vtn_value *val = vtn_push_value(b, w[2], vtn_value_type_function);
+-      val->func = vtn_func;
+-   }
++   if (opcode == SpvOpAsmINTEL)
++      vtn_fail("OpAsmINTEL isn't supported in this build (no flex/bison)");
+ }
+diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+index 0d90ee7..6ea3ea7 100644
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -2942,7 +2942,7 @@ wsi_common_queue_present(const struct wsi_device *wsi,
+ #endif
+       }
+ 
+-      if (wsi->sw) {
++      if (wsi->sw && !swapchain->async_sw_present) {
+          wsi->WaitForFences(vk_device_to_handle(dev),
+                             1, &swapchain->fences[image_index], true, ~0ull);
+       }
+diff --git a/src/vulkan/wsi/wsi_common_private.h b/src/vulkan/wsi/wsi_common_private.h
+index c5e7a1a..a22776e 100644
+--- a/src/vulkan/wsi/wsi_common_private.h
++++ b/src/vulkan/wsi/wsi_common_private.h
+@@ -223,6 +223,9 @@ struct wsi_image_timing_request {
+ struct wsi_swapchain {
+    struct vk_object_base base;
+ 
++   /* queue_present() waits for the image's fence itself, on its own thread (sw WSI only). */
++   bool async_sw_present;
++
+    const struct wsi_device *wsi;
+ 
+    VkSwapchainCreateFlagsKHR create_flags;
+diff --git a/src/vulkan/wsi/wsi_common_win32.cpp b/src/vulkan/wsi/wsi_common_win32.cpp
+index e3d4d00..70c982f 100644
+--- a/src/vulkan/wsi/wsi_common_win32.cpp
++++ b/src/vulkan/wsi/wsi_common_win32.cpp
+@@ -28,6 +28,8 @@
+ 
+ #include "util/cnd_monotonic.h"
+ #include "util/timespec.h"
++#include "util/u_debug.h"
++#include "util/u_queue.h"
+ #include "util/u_thread.h"
+ #include "vk_format.h"
+ #include "vk_instance.h"
+@@ -107,6 +109,7 @@ struct wsi_win32_swapchain {
+    wsi_win32_surface          *surface;
+    mtx_t                      acquire_mutex;
+    struct u_cnd_monotonic     acquire_cond;
++   struct util_queue            present_queue; /* if base.async_sw_present */
+    uint64_t                     flip_sequence;
+    VkResult                     status;
+    VkExtent2D                 extent;
+@@ -878,6 +881,12 @@ wsi_win32_swapchain_destroy(struct wsi_swapchain *drv_chain,
+    struct wsi_win32_swapchain *chain =
+       (struct wsi_win32_swapchain *) drv_chain;
+ 
++   /* Runs the pending presents, which use the images and the window DC. */
++   if (chain->base.async_sw_present) {
++      util_queue_finish(&chain->present_queue);
++      util_queue_destroy(&chain->present_queue);
++   }
++
+    for (uint32_t i = 0; i < chain->base.image_count; i++)
+       wsi_win32_image_finish(chain, allocator, &chain->images[i]);
+ 
+@@ -1088,22 +1097,11 @@ wsi_win32_queue_present_dxgi(struct wsi_win32_swapchain *chain,
+    return VK_SUCCESS;
+ }
+ 
+-static VkResult
+-wsi_win32_queue_present(struct wsi_swapchain *drv_chain,
+-                        uint32_t image_index,
+-                        uint64_t present_id,
+-                        const VkPresentRegionKHR *damage)
++static void
++wsi_win32_present_cpu_image(struct wsi_win32_swapchain *chain,
++                            struct wsi_win32_image *image)
+ {
+-   struct wsi_win32_swapchain *chain = (struct wsi_win32_swapchain *) drv_chain;
+-   assert(image_index < chain->base.image_count);
+-   struct wsi_win32_image *image = &chain->images[image_index];
+-
+-   assert(image->state == WSI_IMAGE_DRAWING);
+-
+-   if (chain->dxgi)
+-      return wsi_win32_queue_present_dxgi(chain, image, damage);
+-
+-   char *ptr = (char *)image->base.cpu_map;
++   const char *ptr = (const char *)image->base.cpu_map;
+    char *dptr = (char *)image->sw.ppvBits;
+    /* 32-bit GDI bitmaps are BGRA. */
+    const bool swap_rb = chain->base.image_info.create.format == VK_FORMAT_R8G8B8A8_UNORM;
+@@ -1126,8 +1124,55 @@ wsi_win32_queue_present(struct wsi_swapchain *drv_chain,
+     * this.
+     */
+    StretchBlt(chain->chain_dc, 0, 0, chain->extent.width, chain->extent.height, image->sw.dc, 0, 0, chain->extent.width, chain->extent.height, SRCCOPY);
++   /* GDI batches calls per thread, and the bitmap is written again by the CPU. */
++   GdiFlush();
++}
++
++/* Present thread: waiting for the GPU and copying here keeps vkQueuePresentKHR from stalling the
++ * submission of the next frame. The image can only be acquired, and its fence reset, once idle.
++ */
++static void
++wsi_win32_present_job(void *job, void *gdata, int thread_index)
++{
++   struct wsi_win32_image *image = (struct wsi_win32_image *)job;
++   struct wsi_win32_swapchain *chain = image->chain;
++   const uint32_t image_index = image - chain->images;
++
++   VkResult result = chain->wsi->wsi->WaitForFences(chain->base.device, 1,
++                                                    &chain->base.fences[image_index],
++                                                    true, ~0ull);
++   if (result == VK_SUCCESS)
++      wsi_win32_present_cpu_image(chain, image);
+ 
+    wsi_win32_set_image_idle(chain, image);
++}
++
++static VkResult
++wsi_win32_queue_present(struct wsi_swapchain *drv_chain,
++                        uint32_t image_index,
++                        uint64_t present_id,
++                        const VkPresentRegionKHR *damage)
++{
++   struct wsi_win32_swapchain *chain = (struct wsi_win32_swapchain *) drv_chain;
++   assert(image_index < chain->base.image_count);
++   struct wsi_win32_image *image = &chain->images[image_index];
++
++   assert(image->state == WSI_IMAGE_DRAWING);
++
++   if (chain->dxgi)
++      return wsi_win32_queue_present_dxgi(chain, image, damage);
++
++   if (chain->base.async_sw_present) {
++      mtx_lock(&chain->acquire_mutex);
++      image->state = WSI_IMAGE_QUEUED;
++      mtx_unlock(&chain->acquire_mutex);
++      util_queue_add_job(&chain->present_queue, image, NULL,
++                         wsi_win32_present_job, NULL, 0);
++      return chain->status;
++   }
++
++   wsi_win32_present_cpu_image(chain, image);
++   wsi_win32_set_image_idle(chain, image);
+ 
+    return chain->status;
+ }
+@@ -1399,6 +1444,10 @@ wsi_win32_surface_create_swapchain(
+          goto fail;
+    }
+ 
++   /* Without a thread, vkQueuePresentKHR just does the work itself. */
++   if (!chain->dxgi && wsi_device->sw && !debug_get_bool_option("MESA_VK_WSI_WIN32_SYNC_PRESENT", false))
++      chain->base.async_sw_present = util_queue_init(&chain->present_queue, "wsi", MAX2(num_images, 8), 1, 0, NULL);
++
+    *swapchain_out = &chain->base;
+ 
+    return VK_SUCCESS;

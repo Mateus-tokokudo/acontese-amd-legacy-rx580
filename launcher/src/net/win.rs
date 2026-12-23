@@ -1,23 +1,15 @@
-//! HTTPS pelo WinHTTP do próprio Windows (o TLS e o proxy do sistema, sem crate de rede): pedidos GET inteiros ou por
-//! faixa (`Range`), e o endereço final depois dos redirecionamentos (o GitHub manda as releases para outro servidor).
+//! HTTPS pelo WinHTTP do próprio Windows.
 
 use std::os::raw::c_void;
 
 use windows_sys::Win32::Networking::WinHttp::*;
 
+use super::Reply;
+
 const AGENT: &str = "AconteseAMDLegacy";
-const REDE_DESLIGADA: bool = true;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
-}
-
-/// Uma resposta: status, corpo e os cabeçalhos pedidos.
-pub struct Reply {
-    pub status: u32,
-    pub body: Vec<u8>,
-    pub location: Option<String>,
-    pub content_range: Option<String>,
 }
 
 /// Um handle do WinHTTP, fechado ao sair.
@@ -60,11 +52,6 @@ fn header(req: *mut c_void, name: &str) -> Option<String> {
 /// GET de `url` (`range`: bytes de..até, inclusive). `follow`: segue redirecionamentos sozinho. `progress` recebe os
 /// bytes lidos até agora.
 pub fn get(url: &str, range: Option<(u64, u64)>, follow: bool, progress: &mut dyn FnMut(u64)) -> Result<Reply, String> {
-    // acontese-amdlegacy: build local sem rede. Nada de atualização automática nem download de binários (motor,
-    // Streamline, Agility SDK); o motor é o larp compilado aqui a partir das fontes.
-    if REDE_DESLIGADA {
-        return Err(format!("rede desligada neste build local (acontese-amdlegacy): {url}"));
-    }
     let (host, path) = split(url)?;
     let (agent, host_w, path_w, verb) = (wide(AGENT), wide(&host), wide(&path), wide("GET"));
     // SAFETY: textos terminados em zero que vivem durante as chamadas; handles fechados pelo `Handle`.
@@ -131,40 +118,4 @@ pub fn get(url: &str, range: Option<(u64, u64)>, follow: bool, progress: &mut dy
         }
         Ok(Reply { status, body, location, content_range })
     }
-}
-
-/// O endereço final de `url` (seguindo até 6 redirecionamentos) e o tamanho total do arquivo, pedindo 1 byte.
-pub fn resolve(url: &str) -> Result<(String, u64), String> {
-    let mut at = url.to_owned();
-    for _ in 0..6 {
-        let r = get(&at, Some((0, 0)), false, &mut |_| {})?;
-        match r.status {
-            301 | 302 | 303 | 307 | 308 => {
-                at = r.location.ok_or("redirecionamento sem endereço")?;
-            }
-            206 => {
-                let total = r
-                    .content_range
-                    .as_deref()
-                    .and_then(|c| c.rsplit('/').next())
-                    .and_then(|t| t.trim().parse::<u64>().ok())
-                    .ok_or("o servidor não disse o tamanho do arquivo")?;
-                return Ok((at, total));
-            }
-            other => return Err(format!("o servidor respondeu HTTP {other} para {at}")),
-        }
-    }
-    Err("redirecionamentos demais".to_owned())
-}
-
-/// Os bytes `de..=até` de `url` (que já é o endereço final).
-pub fn range(url: &str, from: u64, to: u64, progress: &mut dyn FnMut(u64)) -> Result<Vec<u8>, String> {
-    let r = get(url, Some((from, to)), true, progress)?;
-    if r.status != 206 {
-        return Err(format!("o servidor não deu a faixa pedida (HTTP {})", r.status));
-    }
-    if r.body.len() as u64 != to - from + 1 {
-        return Err(format!("faixa incompleta: {} de {} bytes", r.body.len(), to - from + 1));
-    }
-    Ok(r.body)
 }

@@ -2,7 +2,6 @@
 //! D3D12 Agility SDK) e presença de binários opcionais (FSR 3.1, SDL3,
 //! MFGUnlocker com conferência SHA-256).
 
-use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use crate::atualizar;
@@ -118,8 +117,21 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(atualizar::para_hex(&hash))
 }
 
-/// Nome de quem assinou `path`, se a assinatura Authenticode é válida.
+/// No Linux não há Authenticode: vale a lista de SHA-256 do pacote (`motor_confiavel.txt`), que só tem DLLs da Microsoft
+/// e as nossas.
+#[cfg(not(windows))]
 pub(crate) fn signer(path: &Path) -> Result<String, String> {
+    if crate::launch::proxy_confiavel(path) {
+        Ok(MICROSOFT_SIGNERS[0].to_owned())
+    } else {
+        Err(format!("{} não está na lista de arquivos do pacote", path.display()))
+    }
+}
+
+/// Nome de quem assinou `path`, se a assinatura Authenticode é válida.
+#[cfg(windows)]
+pub(crate) fn signer(path: &Path) -> Result<String, String> {
+    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Security::Cryptography::{CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW};
     use windows_sys::Win32::Security::WinTrust::*;
     let file: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();

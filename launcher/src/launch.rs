@@ -4,14 +4,12 @@
 //! redireciona `logs\play.log`.
 
 use std::fs::File;
-use std::os::windows::process::CommandExt;
+use std::io::Write as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::config::Launcher;
-use crate::{larp_cfg, nvidia, setup};
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+use crate::{larp_cfg, motor, nvidia, setup};
 
 /// Variáveis que travam opções no menu F10 ou bloqueiam edição in-game quando
 /// definidas pelo ambiente: o launcher as grava nos arquivos do LARP e NÃO as
@@ -47,39 +45,31 @@ pub const VARS_QUE_TRAVAM_F10: &[&str] = &[
     "LARP_KEYBOARD_DRIVING",
 ];
 
-pub fn game_running() -> bool {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-    };
+/// O processo que abrimos. No Linux o `larp.exe` só aparece segundos depois do Jogar, e o Proton ainda fecha o prefixo
+/// segundos depois de o jogo sair; nos dois intervalos não se abre outro.
+static ABERTO: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
 
-    // SAFETY: snapshot Win32 fechado antes do retorno.
-    unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snap.is_null() || snap as isize == -1 {
-            return false;
+pub fn game_running() -> bool {
+    let nosso = ABERTO.lock().is_ok_and(|mut f| {
+        let vivo = f.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
+        if !vivo {
+            *f = None;
         }
-        let mut entry = PROCESSENTRY32W {
-            dwSize: size_of::<PROCESSENTRY32W>() as u32,
-            ..Default::default()
-        };
-        let mut found = false;
-        if Process32FirstW(snap, &mut entry) != 0 {
-            loop {
-                let end = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-                let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
-                if name.eq_ignore_ascii_case("larp.exe") || name.eq_ignore_ascii_case("victory.exe") {
-                    found = true;
-                    break;
-                }
-                if Process32NextW(snap, &mut entry) == 0 {
-                    break;
-                }
-            }
-        }
-        CloseHandle(snap);
-        found
+        vivo
+    });
+    nosso || crate::sistema::jogo_aberto()
+}
+
+/// O RADV sai sozinho se o Windows registrou uma queda de vídeo na última partida com ele. Devolve o aviso. Precisa ser
+/// chamada antes de abrir de novo: `preparar_driver` troca a anotação que ela lê.
+#[cfg(windows)]
+pub fn conferir_queda_radv(cfg: &mut Launcher) -> Option<&'static str> {
+    if game_running() || !crate::radv::houve_queda(&crate::config::base_dir()) || !cfg.radv {
+        return None;
     }
+    cfg.radv = false;
+    let _ = cfg.save();
+    Some("O Windows registrou uma queda de vídeo na última partida com o RADV. Voltei para o driver da AMD.")
 }
 
 pub fn env_vars_para_execucao(
@@ -92,10 +82,10 @@ pub fn env_vars_para_execucao(
     let mut vars = Vec::new();
     let mut push = |k: &str, v: String| vars.push((k.to_owned(), v));
 
-    push("LARP_GAME_DIR", cfg.game_dir.clone());
-    push("LARP_CACHE_DIR", cache_dir.to_string_lossy().into_owned());
-    push("VKD3D_SHADER_CACHE_PATH", cache_dir.to_string_lossy().into_owned());
-    push("LARP_DATA_DIR", data_dir.to_string_lossy().into_owned());
+    push("LARP_GAME_DIR", motor::caminho(Path::new(cfg.game_dir.trim())));
+    push("LARP_CACHE_DIR", motor::caminho(&cache_dir));
+    push("VKD3D_SHADER_CACHE_PATH", motor::caminho(&cache_dir));
+    push("LARP_DATA_DIR", motor::caminho(&data_dir));
 
     push("LARP_FG_BACKEND", cfg.fg_backend.clone());
     push("LARP_FG_HUDLESS", if cfg.fg_hudless { "1" } else { "0" }.to_owned());
@@ -135,9 +125,9 @@ pub fn env_vars_para_execucao(
         shared_engine_dir.join("dlss")
     };
     if dlss_dir.is_dir() && nvidia::check_dlss_any(&dlss_dir).is_ok() {
-        push("LARP_DLSS_PATH", dlss_dir.to_string_lossy().into_owned());
+        push("LARP_DLSS_PATH", motor::caminho(&dlss_dir));
         if nvidia::check(&dlss_dir).is_ok() && cfg.fg_backend == "streamline" {
-            push("LARP_STREAMLINE_DIR", dlss_dir.to_string_lossy().into_owned());
+            push("LARP_STREAMLINE_DIR", motor::caminho(&dlss_dir));
         }
     }
     let fsr_dir = if engine_dir.join("fsr").is_dir() {
@@ -146,14 +136,14 @@ pub fn env_vars_para_execucao(
         shared_engine_dir.join("fsr")
     };
     if fsr_dir.is_dir() {
-        push("LARP_FSR_PATH", fsr_dir.to_string_lossy().into_owned());
+        push("LARP_FSR_PATH", motor::caminho(&fsr_dir));
     }
     if !cfg.neural_plugin_path.trim().is_empty() {
-        push("LARP_DITTOSR_PATH", cfg.neural_plugin_path.trim().to_owned());
+        push("LARP_DITTOSR_PATH", motor::caminho(Path::new(cfg.neural_plugin_path.trim())));
     } else if engine_dir.join("dittosr").is_dir() {
-        push("LARP_DITTOSR_PATH", engine_dir.join("dittosr").to_string_lossy().into_owned());
+        push("LARP_DITTOSR_PATH", motor::caminho(&engine_dir.join("dittosr")));
     } else if shared_engine_dir.join("dittosr").is_dir() {
-        push("LARP_DITTOSR_PATH", shared_engine_dir.join("dittosr").to_string_lossy().into_owned());
+        push("LARP_DITTOSR_PATH", motor::caminho(&shared_engine_dir.join("dittosr")));
     }
 
     if cfg.pipeline_wait_ms > 0 {
@@ -171,25 +161,93 @@ pub fn env_vars_para_execucao(
     if cfg.dred_enabled {
         push("LARP_D3D12_DRED", "1".to_owned());
     }
-    if matches!(cfg.perfil.as_str(), "rx580_o3_desempenho" | "rx580_qualidade_1080p") {
-        push("LARP_BARRIER_ACCESS", "1".to_owned());
-    }
     if cfg.telemetry_enabled {
         let jsonl = logs_dir.join("telemetry.jsonl");
-        push("LARP_TELEMETRY_JSONL", jsonl.to_string_lossy().into_owned());
+        push("LARP_TELEMETRY_JSONL", motor::caminho(&jsonl));
         push("LARP_TELEMETRY_INTERVAL_MS", "500".to_owned());
     }
 
     // acontese-amdlegacy: variáveis do motor para a RX 580 (o ambiente medido), lidas de
     // rx580_env.txt ao lado do launcher. Vêm por último: vencem as de cima.
     vars.extend(env_rx580(&crate::config::base_dir().join(ARQ_ENV_RX580), logs_dir));
-    // Compatibilidade com motores antigos escolhidos manualmente.
+    // A correção da água já está nesse arquivo e vale em todos os modos; as outras dependem do modo.
+    vars.extend(env_correcoes(cfg));
+    vars.extend(env_do_driver(cfg, engine_dir, cache_dir));
+    let menu = cfg.mod_menu;
     vars.extend([
-        ("LARP_NO_MODS".to_owned(), "1".to_owned()),
-        ("LARP_TRAINER".to_owned(), "0".to_owned()),
+        ("LARP_NO_MODS".to_owned(), if menu { "0" } else { "1" }.to_owned()),
+        ("LARP_TRAINER".to_owned(), if menu { "1" } else { "0" }.to_owned()),
         ("DARNER_TRAINER".to_owned(), "0".to_owned()),
+        // A pasta do motor é só de leitura no Linux: o mod não consegue gravar o registro ao lado da DLL.
+        ("INDIANO_LOG".to_owned(), motor::caminho(&logs_dir.join("indiano_mod.log"))),
     ]);
     vars
+}
+
+/// Se a pasta `mods` ao lado do motor tem algum mod (DLL ou ASI), que o motor carrega com a opção "Mod menu" ligada.
+pub fn tem_mods(motor: &str) -> bool {
+    let Some(pasta) = Path::new(motor).parent().map(|p| p.join("mods")) else { return false };
+    std::fs::read_dir(pasta).is_ok_and(|l| {
+        l.flatten().any(|f| f.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("dll") || e.eq_ignore_ascii_case("asi")))
+    })
+}
+
+/// O que muda com o driver RADV: no Linux é o do sistema; no Windows, o que vem no pacote, se a pessoa ligou.
+#[cfg(windows)]
+fn env_do_driver(cfg: &Launcher, engine_dir: &Path, cache_dir: &Path) -> Vec<(String, String)> {
+    if cfg.radv { crate::radv::ambiente(engine_dir, cache_dir) } else { Vec::new() }
+}
+
+#[cfg(not(windows))]
+fn env_do_driver(_: &Launcher, _: &Path, _: &Path) -> Vec<(String, String)> {
+    // Sem o segundo, o RADV cai ao criar pipelines de compute na RX 580.
+    vec![("VKD3D_CONFIG".to_owned(), "no_staggered_submit,no_descriptor_heap".to_owned())]
+}
+
+/// Antes de abrir o motor (jogar ou preparar shaders): confere de novo se o RADV pode ser usado e deixa ao lado do
+/// motor o `d3d12core.dll` do driver escolhido.
+#[cfg(windows)]
+pub fn preparar_driver(cfg: &Launcher, engine_dir: &Path) -> Result<(), String> {
+    use crate::radv;
+    if cfg.radv {
+        let (placa, driver, vram) = crate::hardware::placa_e_driver();
+        if let Some(c) = radv::condicoes(engine_dir, placa, &driver, vram).into_iter().find(|c| !c.ok) {
+            return Err(format!("O driver RADV não pode ser usado agora: {}. Desligue o RADV em Correções para jogar com o driver da AMD.", c.texto));
+        }
+        radv::copiar_listas(&cfg.cache_do_driver_amd(), &cfg.cache_path());
+        radv::marcar_uso(&crate::config::base_dir());
+    }
+    radv::escolher_core(engine_dir, cfg.radv)
+}
+
+#[cfg(not(windows))]
+pub fn preparar_driver(_: &Launcher, _: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+/// As correções de imagem do modo escolhido, por cima do que está no `rx580_env.txt`.
+fn env_correcoes(cfg: &Launcher) -> Vec<(String, String)> {
+    let base = crate::config::base_dir();
+    let arquivo = |nome: &str| motor::caminho(&base.join(nome));
+    let mut v = Vec::new();
+    if cfg.correcoes {
+        v.extend([
+            // Termina o reflexo das superfícies lisas: a pintura dos carros sem manchas.
+            ("LARP_OPAQUE_STATS", "1".to_owned()),
+            // Dentro dos cômodos vale a luz do cômodo, e não a do céu.
+            ("LARP_AMBIENT_ROOM", "1.2".to_owned()),
+            // Palmeiras e árvores nítidas de longe.
+            ("LARP_LOD_SCALE", "0.28".to_owned()),
+        ]);
+    }
+    if cfg.sombra_extra {
+        v.extend([
+            ("LARP_PHASE_RATE", "25:0;26:0;44:0;40:0".to_owned()),
+            ("LARP_VISUAL_SETTINGS", arquivo("visual_sombra.txt")),
+            ("LARP_TIMECYCLE_OVERRIDES", arquivo("tc_sombra.txt")),
+        ]);
+    }
+    v.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
 }
 
 /// Desligam as camadas Vulkan do OBS e do RTSS só no processo do jogo.
@@ -202,9 +260,8 @@ pub const ARQ_ENV_RX580: &str = "rx580_env.txt";
 
 pub fn env_rx580(arquivo: &Path, logs_dir: &Path) -> Vec<(String, String)> {
     let Ok(texto) = std::fs::read_to_string(arquivo) else { return Vec::new() };
-    let logs = logs_dir.to_string_lossy();
-    let base = crate::config::base_dir();
-    let base = base.to_string_lossy();
+    let logs = motor::caminho(logs_dir);
+    let base = motor::caminho(&crate::config::base_dir());
     let mut out = Vec::new();
     for linha in texto.lines() {
         let linha = linha.trim().trim_start_matches('\u{feff}');
@@ -228,14 +285,19 @@ pub fn env_rx580(arquivo: &Path, logs_dir: &Path) -> Vec<(String, String)> {
 
 /// DLLs de proxy liberadas ao lado do motor só se o SHA-256 estiver em motor_confiavel.txt (`<sha256> <nome>`), que
 /// o deploy do acontese-amdlegacy gera para as DLLs que ele mesmo compilou (vkd3d-proton e DXVK).
-fn proxy_confiavel(dll: &Path) -> bool {
+pub(crate) fn proxy_confiavel(dll: &Path) -> bool {
+    let nome = dll.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    arquivo_confiavel(dll, &nome)
+}
+
+/// O arquivo existe e tem o SHA-256 que a lista do pacote dá para `nome` (`radv/x.dll` para os de uma subpasta).
+pub(crate) fn arquivo_confiavel(dll: &Path, nome: &str) -> bool {
     let lista = crate::config::base_dir().join("motor_confiavel.txt");
     let Ok(texto) = std::fs::read_to_string(lista) else { return false };
     let Ok(sha) = nvidia::sha256_file(dll) else { return false };
-    let nome = dll.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     texto.lines().any(|l| {
         let mut partes = l.split_whitespace();
-        matches!((partes.next(), partes.next()), (Some(h), Some(n)) if h.eq_ignore_ascii_case(&sha) && n.eq_ignore_ascii_case(&nome))
+        matches!((partes.next(), partes.next()), (Some(h), Some(n)) if h.eq_ignore_ascii_case(&sha) && n.eq_ignore_ascii_case(nome))
     })
 }
 
@@ -264,8 +326,8 @@ pub fn avisos_rx580(cfg: &Launcher, vendor: crate::hardware::GpuVendor) -> Vec<S
     }
     if matches!(cfg.texture_detail.as_str(), "full" | "1 level down") {
         av.push(format!(
-            "Texturas \"{}\": em 8 GB o perfil RX 580 usa \"2 levels down\" (sem isso a memória da placa enche e as texturas somem).",
-            cfg.texture_detail
+            "Texturas em \"{}\": em 8 GB os modos prontos usam \"Baixo\" (sem isso a memória da placa enche e as texturas somem).",
+            crate::ui::opcoes::rotulo_atual(cfg, "texture_detail")
         ));
     }
     let altas: Vec<String> = ["texture_quality", "texture_streaming_quality"]
@@ -279,32 +341,32 @@ pub fn avisos_rx580(cfg: &Launcher, vendor: crate::hardware::GpuVendor) -> Vec<S
 }
 
 fn confirmar_avisos(avisos: &[String]) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
-    };
     let texto = format!(
-        "Antes de abrir, na RX 580:\n\n• {}\n\nOs perfis \"RX 580 Qualidade (1080p)\" e \"RX 580 Desempenho (720p)\" na tela inicial voltam aos ajustes validados.\n\nAbrir mesmo assim?",
+        "Antes de abrir, na RX 580:\n\n• {}\n\nOs modos prontos da tela inicial voltam aos ajustes testados.\n\nAbrir mesmo assim?",
         avisos.join("\n\n• ")
     );
-    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let (t, c) = (wide(&texto), wide("Acontese RX 580"));
-    // SAFETY: textos terminados em zero válidos durante a chamada.
-    unsafe {
-        MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND)
-            == IDYES
-    }
+    crate::sistema::confirmar(&crate::i18n::tr(&texto))
 }
 
-pub fn play(cfg: &Launcher, vendor: crate::hardware::GpuVendor) -> Result<String, String> {
-    let avisos = avisos_rx580(cfg, vendor);
+pub fn play(cfg: &Launcher, hw: &crate::hardware::HardwareInfo) -> Result<String, String> {
+    if game_running() {
+        return Err("O jogo já está aberto ou abrindo.".to_owned());
+    }
+    let avisos = avisos_rx580(cfg, hw.vendor);
     if !avisos.is_empty() && !confirmar_avisos(&avisos) {
         return Err("Abertura cancelada para rever as opções.".to_owned());
     }
-    play_ou_simular(cfg, vendor, false)
+    play_ou_simular(cfg, hw, false)
+}
+
+/// A primeira linha do `play.log`: com que versão e driver foi a partida.
+pub fn cabecalho_do_registro(driver: &str) -> String {
+    format!("Acontese AMD Legacy {}, driver: {driver}", env!("CARGO_PKG_VERSION"))
 }
 
 /// `simular`: confere tudo e devolve o comando e o ambiente, sem gravar os .ini nem abrir o jogo.
-pub fn play_ou_simular(cfg: &Launcher, vendor: crate::hardware::GpuVendor, simular: bool) -> Result<String, String> {
+pub fn play_ou_simular(cfg: &Launcher, hw: &crate::hardware::HardwareInfo, simular: bool) -> Result<String, String> {
+    let vendor = hw.vendor;
     let pasta_status = setup::validar_pasta_jogo(&cfg.game_dir);
     if !pasta_status.ok() {
         return Err(pasta_status.mensagem());
@@ -379,7 +441,9 @@ pub fn play_ou_simular(cfg: &Launcher, vendor: crate::hardware::GpuVendor, simul
         return Ok(plano);
     }
 
+    preparar_driver(cfg, &engine_dir)?;
     larp_cfg::sincronizar_para_larp(cfg)?;
+    setup::completar_lista_de_pipelines(&cache_dir);
 
     std::fs::create_dir_all(&cache_dir).map_err(|e| format!("erro criando cache: {e}"))?;
     std::fs::create_dir_all(&data_dir).map_err(|e| format!("erro criando data: {e}"))?;
@@ -390,16 +454,17 @@ pub fn play_ou_simular(cfg: &Launcher, vendor: crate::hardware::GpuVendor, simul
     }
 
     let log_path = logs_dir.join("play.log");
-    let log_file = File::create(&log_path)
+    let mut log_file = File::create(&log_path)
         .map_err(|e| format!("não deu para abrir {}: {e}", log_path.display()))?;
+    let _ = writeln!(log_file, "{}", cabecalho_do_registro(&hw.driver_version));
     let err_file = log_file
         .try_clone()
         .map_err(|e| format!("erro clonando handle do log: {e}"))?;
 
-    let mut cmd = Command::new(&engine);
+    let mut cmd = motor::comando(cfg, &engine)?;
     cmd.current_dir(crate::config::base_dir())
         .arg("run")
-        .arg(&game_exe)
+        .arg(motor::caminho(&game_exe))
         .arg("--execute")
         .arg("--");
     if cfg.skip_intro {
@@ -418,9 +483,7 @@ pub fn play_ou_simular(cfg: &Launcher, vendor: crate::hardware::GpuVendor, simul
         cmd.env(k, v);
     }
 
-    cmd.stdout(Stdio::from(log_file))
-        .stderr(Stdio::from(err_file))
-        .creation_flags(CREATE_NO_WINDOW);
+    cmd.stdout(Stdio::from(log_file)).stderr(Stdio::from(err_file));
 
     let filho = cmd
         .spawn()
@@ -428,19 +491,24 @@ pub fn play_ou_simular(cfg: &Launcher, vendor: crate::hardware::GpuVendor, simul
 
     // acontese-amdlegacy: a vigia (guarda de RAM, monitor, detector de tela branca e cópia dos logs numa pasta por
     // rodada) entra junto, se vigia_lancador.ps1 estiver ao lado do launcher.
+    #[cfg(windows)]
+    {
     let vigia = crate::config::base_dir().join("vigia_lancador.ps1");
     if vigia.is_file() {
-        let _ = Command::new("powershell.exe")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
+        let mut ps = std::process::Command::new("powershell.exe");
+        ps.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
             .arg(&vigia)
             .arg("-LarpPid")
             .arg(filho.id().to_string())
             .arg("-LogsLancador")
-            .arg(&logs_dir)
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
+            .arg(&logs_dir);
+        let _ = crate::sistema::sem_janela(&mut ps).spawn();
+    }
     }
 
+    if let Ok(mut f) = ABERTO.lock() {
+        *f = Some(filho);
+    }
     let motor_tag = if cfg.usando_motor_amd(vendor) { "AMD WIP" } else { "NVIDIA" };
     Ok(format!("Jogo iniciado via LarpCity {motor_tag} ({}). Log em {}", cfg.console, log_path.display()))
 }
@@ -448,6 +516,24 @@ pub fn play_ou_simular(cfg: &Launcher, vendor: crate::hardware::GpuVendor, simul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Enquanto o processo que abrimos vive, não se abre outro; quando ele sai, a trava cai sozinha.
+    #[cfg(not(windows))]
+    #[test]
+    fn nao_abre_o_jogo_duas_vezes() {
+        let filho = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        *ABERTO.lock().unwrap() = Some(filho);
+        assert!(game_running());
+        assert_eq!(play(&Launcher::default(), &crate::hardware::detectar(Path::new(""), Path::new(""))), Err("O jogo já está aberto ou abrindo.".to_owned()));
+        ABERTO.lock().unwrap().as_mut().unwrap().kill().unwrap();
+        for _ in 0..100 {
+            if !ABERTO.lock().unwrap().as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(game_running(), crate::sistema::jogo_aberto());
+    }
 
     /// Os mesmos casos do teste do larp (dlss.rs `sized`).
     #[test]
@@ -477,14 +563,38 @@ mod tests {
     }
 
     #[test]
-    fn perfil_rx580_sem_avisos() {
-        for p in [crate::profiles::Perfil::Rx580Desempenho, crate::profiles::Perfil::Rx580Qualidade] {
+    fn modos_prontos_sem_avisos() {
+        for p in crate::profiles::Perfil::MODOS {
             let mut cfg = Launcher::default();
-            crate::profiles::aplicar(&mut cfg, p, None);
+            crate::profiles::aplicar(&mut cfg, p);
             assert!(avisos_rx580(&cfg, crate::hardware::GpuVendor::Amd).is_empty(), "{p:?}");
-            let gente = if p == crate::profiles::Perfil::Rx580Qualidade { "high" } else { "low" };
-            assert_eq!(cfg.game_extras.get("people_texture_limit").map(String::as_str), Some(gente));
         }
+    }
+
+    /// A água vem do arquivo do pacote, em todos os modos; as outras correções só entram com `correcoes`.
+    #[test]
+    fn correcoes_de_cada_modo() {
+        let pacote = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../pacote/rx580_env.txt");
+        // O repositório público não traz a pasta `pacote`; o ZIP de fontes, sim.
+        if pacote.parent().is_some_and(Path::is_dir) {
+            let base = env_rx580(&pacote, Path::new("logs"));
+            assert!(base.contains(&("LARP_COHERENT_VIEWS".to_owned(), "0".to_owned())), "a correção da água saiu do pacote");
+        }
+        for p in crate::profiles::Perfil::MODOS {
+            let mut cfg = Launcher::default();
+            crate::profiles::aplicar(&mut cfg, p);
+            let v = env_correcoes(&cfg);
+            assert!(v.iter().all(|(k, _)| k != "LARP_COHERENT_VIEWS"));
+            let nomes: Vec<&str> = v.iter().map(|(k, _)| k.as_str()).collect();
+            if p == crate::profiles::Perfil::Desempenho {
+                assert!(nomes.is_empty());
+            } else {
+                assert_eq!(nomes, ["LARP_OPAQUE_STATS", "LARP_AMBIENT_ROOM", "LARP_LOD_SCALE"]);
+            }
+        }
+        let cfg = Launcher { sombra_extra: true, correcoes: false, ..Launcher::default() };
+        let nomes: Vec<String> = env_correcoes(&cfg).into_iter().map(|(k, _)| k).collect();
+        assert_eq!(nomes, ["LARP_PHASE_RATE", "LARP_VISUAL_SETTINGS", "LARP_TIMECYCLE_OVERRIDES"]);
     }
 
     #[test]

@@ -1,63 +1,34 @@
 //! Janela principal nativa Win32 + Direct2D com o visual "Leonida":
-//! - imagens escolhidas pelo usuário, painéis de vidro e um fundo desenhado pelo aplicativo
+//! - imagens de fundo (as do launcher, as do usuário e a arte da cópia do jogo dele) e painéis de vidro
 //! - barra lateral com a marca, a navegação e o horizonte de Leonida no pé + barra superior arrastável
 //! - barra fixa no pé da janela com a placa de vídeo e os atalhos (pasta do jogo, logs, configurações)
 //! - Assistente de Primeiros Passos em 5 etapas
-//! - 6 abas + tarefas com progresso + mouse, teclado e controle Xbox
+//! - 7 abas + tarefas com progresso + mouse, teclado e controle Xbox
 //! - a janela só é redesenhada quando algo muda (mouse, tarefa, telemetria, animação)
 
 mod gfx;
+#[cfg_attr(windows, path = "janela/win.rs")]
+#[cfg_attr(not(windows), path = "janela/linux.rs")]
+mod janela;
 pub mod opcoes;
+mod projeto;
 mod telas;
 mod theme;
 mod wizard;
+mod instalar;
 
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{
-    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
-};
-use windows::Win32::Graphics::Gdi::{
-    BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromWindow, PAINTSTRUCT, ScreenToClient,
-};
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
-use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, GetSystemMetricsForDpi,
-    SetProcessDpiAwarenessContext,
-};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-};
-use windows::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
-use windows::Win32::UI::WindowsAndMessaging::{
-    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, GetClientRect, GetMessageW, IDC_ARROW, IDC_HAND, IDI_APPLICATION, IDYES,
-    IsZoomed, LoadCursorW, LoadIconW, MB_DEFBUTTON2,
-    MB_ICONWARNING, MB_YESNO, MINMAXINFO, MSG, MessageBoxW, NCCALCSIZE_PARAMS, PostQuitMessage,
-    RegisterClassExW, SC_MINIMIZE, SM_CXFRAME, SM_CXPADDEDBORDER, SW_SHOW, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOZORDER, SetCursor, SetTimer, SetWindowPos, ShowWindow,
-    TranslateMessage, WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_SYSCOMMAND,
-    WM_TIMER, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
-};
-use windows::core::w;
-
 use crate::config::{self, Launcher};
 use crate::hardware::{GpuVendor, HardwareInfo, ShaderHeapStatus};
 use crate::profiles::Perfil;
-use crate::saves::FonteSaves;
+use crate::saves::{FonteSaves, Origem, Partida};
 use crate::setup::CacheStatus;
 use crate::telemetry::LiveTelemetry;
+use crate::sistema::{self, abrir_externo};
 use crate::{atualizar, dialog, icone, larp_cfg, launch, nvidia, profiles, saves, setup};
 use gfx::{Alinha, Cor, Enquadra, Estilo, Gfx, Ret};
 use theme::{EstiloBotao, ic};
@@ -70,17 +41,22 @@ pub enum Pagina {
     Inicio,
     Graficos,
     Controles,
+    Saves,
     Telemetria,
+    /// No Windows, os ajustes opcionais; no Linux, o Proton.
+    Correcoes,
     Sistema,
 }
 
 impl Pagina {
     /// A navegação da barra lateral, nesta ordem (LB/RB e PgUp/PgDn também seguem ela).
-    const ALL: [(Pagina, &str, &str); 5] = [
+    const ALL: [(Pagina, &str, &str); 7] = [
         (Pagina::Inicio, "Início", ic::CASA),
         (Pagina::Graficos, "Gráficos", ic::MONITOR),
         (Pagina::Controles, "Controles", ic::CONTROLE),
+        (Pagina::Saves, "Saves", ic::SALVAR),
         (Pagina::Telemetria, "Desempenho", ic::PULSO),
+        (Pagina::Correcoes, if cfg!(windows) { "Correções" } else { "Compatibilidade" }, ic::ESCUDO),
         (Pagina::Sistema, "Configurações", ic::ENGRENAGEM),
     ];
 }
@@ -115,7 +91,24 @@ pub enum Acao {
     EscolherCapa,
     EscolherPluginNeural,
     AplicarPerfil(Perfil),
+    /// Abre ou fecha a lista de idiomas do pé da barra lateral.
+    MenuIdioma,
+    DefinirIdioma(&'static str),
     CorrigirTudo,
+    /// Mede de novo o que a página de correções mostra.
+    Examinar,
+    #[cfg(windows)]
+    AceitarRiscos,
+    #[cfg(windows)]
+    CorrecaoLigar,
+    #[cfg(windows)]
+    CorrecaoDesligar,
+    #[cfg(windows)]
+    RadvLigar,
+    #[cfg(windows)]
+    RadvDesligar,
+    #[cfg(not(windows))]
+    PrepararProton,
     BaixarNvidia,
     BaixarAgility,
     AplicarNvProfile(u32),
@@ -123,6 +116,17 @@ pub enum Acao {
     PreloadShaders,
     CancelarTarefa,
     MigrarSaves(usize),
+    /// Escolhe a pasta de onde trazer os saves.
+    ImportarSaves,
+    ImportarZip,
+    ProcurarSaves,
+    /// Uma instalação achada pela busca ou um backup.
+    ImportarDe(PathBuf),
+    /// Um dos `saves::PRONTOS`.
+    UsarPronto(usize),
+    /// Fecha o aviso de que o port é gratuito.
+    FecharAviso,
+    CopiarPix,
     CiclarOpcao { chave: &'static str, passo: i32 },
     DefinirOpcao { chave: &'static str, valor: &'static str },
     ToggleBool { chave: &'static str },
@@ -142,6 +146,17 @@ pub enum Acao {
     TrocarFundo,
     UsarFundoPadrao,
     VerificarDeNovo,
+    ModInstalar,
+    ModRemover,
+    Desinstalar,
+    // Só no instalador.
+    InstPasso(u8),
+    InstProcurar,
+    InstDestino,
+    InstMod,
+    InstAtalhos,
+    InstInstalar,
+    InstAbrir,
 }
 
 pub struct Alvo {
@@ -162,6 +177,10 @@ pub struct Foto {
     pub agility_msg: Result<(), String>,
     pub cache: CacheStatus,
     pub saves_legados: Vec<FonteSaves>,
+    /// As partidas desta instalação, da mais nova para a mais antiga.
+    pub partidas: Vec<Partida>,
+    /// Onde está cada backup, de quando é e a partida mais nova dele.
+    pub backups: Vec<(PathBuf, u64, Option<Partida>)>,
     pub rodando: bool,
     /// As imagens de fundo, na ordem do rodízio (a imagem escolhida pelo usuário ou a pasta de fundos).
     pub fundos: Vec<String>,
@@ -175,6 +194,8 @@ impl Default for Foto {
     fn default() -> Self {
         Self {
             hw: HardwareInfo {
+                device_id: 0,
+                sistema: String::new(),
                 gpu_nome: "Detectando placa…".to_owned(),
                 vendor: GpuVendor::Outro,
                 driver_version: String::new(),
@@ -196,6 +217,8 @@ impl Default for Foto {
             agility_msg: Err("verificando…".to_owned()),
             cache: CacheStatus::default(),
             saves_legados: Vec::new(),
+            partidas: Vec::new(),
+            backups: Vec::new(),
             rodando: false,
             fundos: Vec::new(),
             procurando_upd: false,
@@ -204,6 +227,13 @@ impl Default for Foto {
             erro_upd: None,
         }
     }
+}
+
+/// Uma instalação com saves que a busca encontrou.
+pub struct Achado {
+    pub origem: PathBuf,
+    pub port: &'static str,
+    pub ultima: Partida,
 }
 
 #[derive(Clone)]
@@ -223,7 +253,18 @@ struct Comum {
     /// Sobe a cada `foto` nova: a tela só copia a foto quando ela muda.
     versao_foto: AtomicU64,
     cancelar: AtomicBool,
+    exame: Mutex<Option<telas::Exame>>,
+    /// O RADV acabou de passar no teste: a tela grava a escolha.
+    radv_aprovado: AtomicBool,
     reiniciar: Mutex<Option<(PathBuf, String)>>,
+    /// O instalador acabou de procurar o jogo.
+    achado: Mutex<Option<Option<PathBuf>>>,
+    /// O instalador terminou, com estes avisos.
+    instalado: Mutex<Option<Vec<String>>>,
+    /// O mod menu acabou de ser instalado (`true`) ou removido: a tela grava a escolha.
+    mod_mudou: Mutex<Option<bool>>,
+    /// A busca de saves terminou, com o que achou.
+    saves_achados: Mutex<Option<Vec<Achado>>>,
 }
 
 fn trava<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -237,6 +278,8 @@ pub struct Estado {
     pub pagina: Pagina,
     pub wizard_ativo: bool,
     pub wizard_etapa: u8,
+    /// No instalador, as escolhas; `None` no launcher.
+    pub inst: Option<instalar::Inst>,
     pub subaba: u8,
     pub scroll: f32,
     pub scroll_max: f32,
@@ -244,17 +287,28 @@ pub struct Estado {
     pub foco_ret: Option<Ret>,
     tarefa: Option<Tarefa>,
     alvos: Vec<Alvo>,
+    /// Quais alvos rolam com a página e a área em que ela aparece: fora dela não recebem clique, só o teclado.
+    pub rolavel: Option<(std::ops::Range<usize>, Ret)>,
     foco: usize,
+    /// A lista de idiomas está aberta.
+    menu_idioma: bool,
+    /// O que a página de correções mostra; `None` enquanto mede.
+    exame: Option<telas::Exame>,
+    /// A pessoa marcou que leu os riscos (vale só para esta visita à página).
+    aceitou: bool,
+    /// O que a última busca de saves achou; `None` antes de procurar.
+    pub saves_achados: Option<Vec<Achado>>,
+    /// O aviso de que o port é gratuito está na frente da tela.
+    aviso_projeto: bool,
     teclado: bool,
     apertado: Option<Acao>,
     aviso: Option<(bool, String, Instant)>,
     escala: f32,
-    hwnd: HWND,
+    /// A janela está maximizada (quem sabe é a janela do sistema).
+    maximizada: bool,
+    /// O que a janela do sistema tem de fazer depois da ação atual.
+    pedidos: Vec<Pedido>,
     s: Arc<Comum>,
-    pad_slot: Option<u32>,
-    pad_procurado: Option<Instant>,
-    pad_botoes: u16,
-    pad_repetiu: Instant,
     last_tel_poll: Instant,
     /// Quando a aba atual abriu (o conteúdo aparece num fade curto).
     aba_desde: Instant,
@@ -262,6 +316,9 @@ pub struct Estado {
     animar_ate: Instant,
     foto_vista: u64,
     pub relogio: Instant,
+    /// `--roteiro`: as teclas que ainda faltam apertar, e quando a próxima vale.
+    roteiro: Vec<String>,
+    roteiro_em: Instant,
 }
 
 impl Estado {
@@ -274,7 +331,33 @@ impl Estado {
     }
 
     pub fn focado_em(&self, r: &Ret) -> bool {
-        self.teclado && self.foco_ret == Some(*r)
+        let perto = |f: Ret| [f.x - r.x, f.y - r.y, f.w - r.w, f.h - r.h].iter().all(|d| d.abs() < 0.5);
+        self.teclado && self.foco_ret.is_some_and(perto)
+    }
+
+    /// O que está embaixo do ponto e recebe clique.
+    fn alvo_em(&self, x: f32, y: f32) -> Option<&Alvo> {
+        let escondido = |i: &usize| self.rolavel.as_ref().is_some_and(|(quais, area)| quais.contains(i) && !area.contem(x, y));
+        self.alvos.iter().enumerate().rev().find(|(i, a)| a.r.contem(x, y) && !escondido(i)).map(|(_, a)| a)
+    }
+
+    /// Uma sobreposição cobre a tela: ficam só os botões da janela.
+    fn so_da_janela(&mut self, n: usize) {
+        self.alvos.truncate(n);
+        self.rolavel = None;
+    }
+
+    /// Rola a página até o alvo focado aparecer inteiro.
+    fn mostrar_foco(&mut self) {
+        let Some(mut r) = self.alvos.get(self.foco).map(|a| a.r) else { return };
+        if let Some((_, area)) = self.rolavel.as_ref().filter(|(quais, _)| quais.contains(&self.foco)) {
+            const FOLGA: f32 = 24.0;
+            let sobra = (r.baixo() + FOLGA - area.baixo()).max(0.0) - (area.y + FOLGA - r.y).max(0.0);
+            let nova = (self.scroll + sobra).clamp(0.0, self.scroll_max);
+            r.y -= nova - self.scroll;
+            self.scroll = nova;
+        }
+        self.foco_ret = Some(r);
     }
 
     fn avisar(&mut self, ok: bool, msg: impl Into<String>) {
@@ -288,28 +371,45 @@ impl Estado {
     fn trocar_tela(&mut self) {
         self.scroll = 0.0;
         self.foco = 0;
+        self.aceitou = false;
         self.aba_desde = Instant::now();
         self.animar(260);
     }
 
     fn salvar_cfg(&mut self) {
-        if let Err(e) = self.cfg.save() {
-            self.avisar(false, e);
+        profiles::conferir(&mut self.cfg);
+        // O instalador só grava quando a pessoa manda instalar.
+        if self.inst.is_none() {
+            if let Err(e) = self.cfg.save() {
+                self.avisar(false, e);
+            }
+            let _ = larp_cfg::sincronizar_para_larp(&self.cfg);
         }
-        let _ = larp_cfg::sincronizar_para_larp(&self.cfg);
         *trava(&self.s.cfg) = self.cfg.clone();
         self.s.refresh_foto.store(true, Ordering::Relaxed);
     }
 }
 
+/// O que só a janela do sistema sabe fazer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pedido {
+    Minimizar,
+    /// Maximiza ou volta ao tamanho de antes.
+    Maximizar,
+    Fechar,
+}
+
 enum Modal {
     Jogo,
+    Saves,
+    SavesZip,
     Motor,
     Pasta(Campo),
     Capa,
     PluginNeural,
     PacoteZip,
     ExeDireto,
+    Destino,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -332,464 +432,365 @@ struct App {
     est: Estado,
 }
 
-thread_local! {
-    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+/// Abre a janela e fica nela até o usuário fechar.
+pub fn run(cfg: Launcher, atualizado: Option<String>) {
+    janela::run(cfg, atualizado);
 }
 
-fn com_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
-    APP.with(|a| a.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
+/// As telas do instalador, até a pessoa fechar.
+pub fn run_instalador() {
+    // Até o jogo aparecer, uma pasta só nossa: nada é lido nem gravado na de downloads.
+    config::usar_pasta(&crate::instalador::pasta_do_usuario());
+    let mut cfg = Launcher::default();
+    cfg.definir_idioma(crate::i18n::do_sistema());
+    profiles::aplicar(&mut cfg, Perfil::Balanceado);
+    janela::run(cfg, None);
 }
 
-fn escala(hwnd: HWND) -> f32 {
-    // SAFETY: GetDpiForWindow lê apenas o DPI atual da janela.
-    (unsafe { GetDpiForWindow(hwnd) }.max(96)) as f32 / 96.0
-}
-
-fn baixo16(v: isize) -> i32 {
-    (v & 0xffff) as u16 as i16 as i32
-}
-
-fn alto16(v: isize) -> i32 {
-    ((v >> 16) & 0xffff) as u16 as i16 as i32
-}
-
-pub fn run(mut cfg: Launcher, atualizado: Option<String>) {
-    // SAFETY: DPI por monitor e COM STA nesta thread da UI.
-    unsafe {
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-    }
-
-    // Sincroniza eventuais alterações feitas no menu F10 dentro do jogo
-    larp_cfg::importar_de_settings(&mut cfg);
-
-    let pasta_ok = setup::validar_pasta_jogo(&cfg.game_dir).ok();
-    let wizard_ativo = !cfg.wizard_done || !pasta_ok;
-
-    let foto_inicial = fotografar(&cfg, false, None);
-    let comum = Arc::new(Comum {
-        cfg: Mutex::new(cfg.clone()),
-        foto: Mutex::new(foto_inicial.clone()),
-        tarefa: Mutex::new(None),
-        avisos: Mutex::new(Vec::new()),
-        refresh_foto: AtomicBool::new(true),
-        versao_foto: AtomicU64::new(0),
-        cancelar: AtomicBool::new(false),
-        reiniciar: Mutex::new(None),
-    });
-
-    if let Some(v) = atualizado {
-        trava(&comum.avisos).push((true, format!("Atualizado para a versão {v}.")));
-    }
-
-    vigiar(comum.clone());
-    // acontese-amdlegacy: sem procurar versão nova ao abrir (build local, rede desligada em net.rs).
-
-    // SAFETY: criação da janela Win32 principal.
-    let hwnd = match unsafe { criar_janela() } {
-        Ok(h) => h,
-        Err(e) => return crate::message_box(&format!("A janela não abriu: {e}")),
-    };
-    let gfx = match Gfx::new(hwnd) {
-        Ok(g) => g,
-        Err(e) => return crate::message_box(&format!("Direct2D falhou ao iniciar: {e}")),
-    };
-
-    let now = Instant::now();
-    let app = App {
-        gfx,
-        est: Estado {
-            cfg,
-            foto: foto_inicial,
-            tel: LiveTelemetry::default(),
-            pagina: Pagina::Inicio,
-            wizard_ativo,
-            wizard_etapa: 1,
-            subaba: 0,
-            scroll: 0.0,
-            scroll_max: 0.0,
-            mouse: None,
-            foco_ret: None,
-            tarefa: None,
-            alvos: Vec::new(),
-            foco: 0,
-            teclado: false,
-            apertado: None,
-            aviso: None,
-            escala: escala(hwnd),
-            hwnd,
-            s: comum,
-            pad_slot: None,
-            pad_procurado: None,
-            pad_botoes: 0,
-            pad_repetiu: now,
-            last_tel_poll: now - Duration::from_secs(5),
-            aba_desde: now,
-            animar_ate: now + Duration::from_millis(400),
-            foto_vista: 0,
-            relogio: now,
-        },
-    };
-    APP.with(|a| *a.borrow_mut() = Some(app));
-
-    // SAFETY: laço principal de mensagens até o fechamento da janela.
-    unsafe {
-        aparencia(hwnd);
-        posicionar(hwnd);
-        SetTimer(Some(hwnd), 1, 33, None);
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-    APP.with(|a| a.borrow_mut().take());
-}
-
-unsafe fn criar_janela() -> windows::core::Result<HWND> {
-    // SAFETY: classe e janela nossas.
-    unsafe {
-        let inst: HINSTANCE = GetModuleHandleW(None)?.into();
-        let classe = w!("AconteseAMDLegacy.Janela");
-        let wc = WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(janela),
-            hInstance: inst,
-            hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: classe,
-            ..Default::default()
-        };
-        RegisterClassExW(&wc);
-        CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            classe,
-            w!("Acontese AMD Legacy"),
-            WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            1180,
-            740,
-            None,
-            None,
-            Some(inst),
-            None,
-        )
-    }
-}
-
-unsafe fn aparencia(hwnd: HWND) {
-    // SAFETY: atributos DWM para moldura escura e cantos arredondados.
-    unsafe {
-        let escuro: i32 = 1;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const escuro).cast(), 4);
-        let canto = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const canto).cast(), size_of_val(&canto) as u32);
-        let margem = MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0 };
-        let _ = DwmExtendFrameIntoClientArea(hwnd, &margem);
-    }
-}
-
-unsafe fn posicionar(hwnd: HWND) {
-    // SAFETY: centraliza a janela no monitor de trabalho.
-    unsafe {
-        let e = escala(hwnd);
-        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let _ = GetMonitorInfoW(monitor, &mut info);
-        let area = info.rcWork;
-        let (aw, ah) = (area.right - area.left, area.bottom - area.top);
-        let largura = ((1180.0 * e) as i32).min(aw - 40);
-        let altura = ((740.0 * e) as i32).min(ah - 40);
-        let x = area.left + (aw - largura) / 2;
-        let y = area.top + (ah - altura) / 2;
-        let _ = SetWindowPos(hwnd, None, x, y, largura, altura, SWP_NOZORDER | SWP_FRAMECHANGED);
-    }
-    com_app(|a| {
-        a.est.escala = escala(hwnd);
-        a.gfx.set_dpi(a.est.escala * 96.0);
-    });
-}
-
-unsafe extern "system" fn janela(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    // SAFETY: despacho padrão de mensagens Win32 para a nossa janela.
-    unsafe {
-        match msg {
-            WM_NCCALCSIZE if wp.0 != 0 => {
-                if IsZoomed(hwnd).as_bool() {
-                    let p = &mut *(lp.0 as *mut NCCALCSIZE_PARAMS);
-                    let dpi = GetDpiForWindow(hwnd);
-                    let borda = GetSystemMetricsForDpi(SM_CXFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-                    let r = &mut p.rgrc[0];
-                    r.left += borda;
-                    r.top += borda;
-                    r.right -= borda;
-                    r.bottom -= borda;
-                }
-                LRESULT(0)
-            }
-            WM_NCACTIVATE => DefWindowProcW(hwnd, msg, wp, LPARAM(-1)),
-            WM_NCHITTEST => LRESULT(onde(hwnd, lp)),
-            WM_ERASEBKGND => LRESULT(1),
-            WM_PAINT => {
-                let mut ps = PAINTSTRUCT::default();
-                BeginPaint(hwnd, &mut ps);
-                com_app(|a| a.pintar());
-                let _ = EndPaint(hwnd, &ps);
-                LRESULT(0)
-            }
-            WM_TIMER => {
-                let (teclas, sujo) = com_app(|a| a.tick()).unwrap_or_default();
-                let mexeu = !teclas.is_empty();
-                for t in teclas {
-                    tecla(hwnd, t);
-                }
-                if sujo || mexeu {
-                    let _ = InvalidateRect(Some(hwnd), None, false);
-                }
-                LRESULT(0)
-            }
-            WM_SIZE => {
-                let (w, h) = (baixo16(lp.0) as u16 as u32, alto16(lp.0) as u16 as u32);
-                com_app(|a| a.gfx.redimensionar(w, h));
-                LRESULT(0)
-            }
-            WM_DPICHANGED => {
-                let r = &*(lp.0 as *const RECT);
-                let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
-                com_app(|a| {
-                    a.est.escala = escala(hwnd);
-                    a.gfx.set_dpi(a.est.escala * 96.0);
-                });
-                LRESULT(0)
-            }
-            WM_GETMINMAXINFO => {
-                let mm = &mut *(lp.0 as *mut MINMAXINFO);
-                let e = escala(hwnd);
-                mm.ptMinTrackSize = POINT { x: (960.0 * e) as i32, y: (620.0 * e) as i32 };
-                LRESULT(0)
-            }
-            WM_MOUSEMOVE => {
-                let armar = com_app(|a| a.mover(baixo16(lp.0) as f32, alto16(lp.0) as f32)).unwrap_or(false);
-                if armar {
-                    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
-                    let _ = TrackMouseEvent(&mut t);
-                }
-                let _ = InvalidateRect(Some(hwnd), None, false);
-                LRESULT(0)
-            }
-            WM_MOUSELEAVE => {
-                com_app(|a| a.est.mouse = None);
-                let _ = InvalidateRect(Some(hwnd), None, false);
-                LRESULT(0)
-            }
-            WM_MOUSEWHEEL => {
-                let delta = alto16(wp.0 as isize) as f32 / 120.0;
-                com_app(|a| {
-                    a.est.scroll = (a.est.scroll - delta * 46.0).clamp(0.0, a.est.scroll_max);
-                });
-                let _ = InvalidateRect(Some(hwnd), None, false);
-                LRESULT(0)
-            }
-            WM_LBUTTONDOWN => {
-                com_app(|a| a.apertar(baixo16(lp.0) as f32, alto16(lp.0) as f32));
-                SetCapture(hwnd);
-                let _ = InvalidateRect(Some(hwnd), None, false);
-                LRESULT(0)
-            }
-            WM_LBUTTONUP => {
-                let _ = ReleaseCapture();
-                if let Some(Some(acao)) = com_app(|a| a.soltar_botao(baixo16(lp.0) as f32, alto16(lp.0) as f32)) {
-                    agir(hwnd, acao);
-                }
-                let _ = InvalidateRect(Some(hwnd), None, false);
-                LRESULT(0)
-            }
-            WM_SETCURSOR if (lp.0 & 0xffff) == 1 => {
-                let mao = com_app(|a| a.sobre_alvo()).unwrap_or(false);
-                SetCursor(LoadCursorW(None, if mao { IDC_HAND } else { IDC_ARROW }).ok());
-                LRESULT(1)
-            }
-            WM_KEYDOWN => {
-                let shift = GetKeyState(0x10) < 0;
-                let t = match wp.0 as u16 {
-                    0x74 => Some(Tecla::JogarAtalho), // F5
-                    0x26 => Some(Tecla::Cima),
-                    0x28 => Some(Tecla::Baixo),
-                    0x25 => Some(Tecla::Esquerda),
-                    0x27 => Some(Tecla::Direita),
-                    0x0D | 0x20 => Some(Tecla::Confirmar),
-                    0x1B | 0x08 => Some(Tecla::Voltar),
-                    0x09 if shift => Some(Tecla::Anterior),
-                    0x09 => Some(Tecla::Proximo),
-                    0x21 | 0x51 => Some(Tecla::AbaAnterior),
-                    0x22 | 0x45 => Some(Tecla::AbaSeguinte),
-                    _ => None,
-                };
-                if let Some(t) = t {
-                    tecla(hwnd, t);
-                    let _ = InvalidateRect(Some(hwnd), None, false);
-                }
-                LRESULT(0)
-            }
-            WM_CLOSE => {
-                let ocupado = com_app(|a| a.est.ocupado()).unwrap_or(false);
-                if ocupado {
-                    let r = MessageBoxW(
-                        Some(hwnd),
-                        w!("Há uma tarefa em andamento. Deseja realmente fechar agora?"),
-                        w!("Acontese AMD Legacy"),
-                        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-                    );
-                    if r != IDYES {
-                        return LRESULT(0);
-                    }
-                }
-                let _ = DestroyWindow(hwnd);
-                LRESULT(0)
-            }
-            WM_DESTROY => {
-                PostQuitMessage(0);
-                LRESULT(0)
-            }
-            _ => DefWindowProcW(hwnd, msg, wp, lp),
-        }
-    }
-}
-
-unsafe fn onde(hwnd: HWND, lp: LPARAM) -> isize {
-    // SAFETY: consulta retângulo cliente e bordas da janela.
-    unsafe {
-        let mut p = POINT { x: baixo16(lp.0), y: alto16(lp.0) };
-        let _ = ScreenToClient(hwnd, &mut p);
-        let mut rc = RECT::default();
-        let _ = GetClientRect(hwnd, &mut rc);
-        let e = escala(hwnd);
-        if !IsZoomed(hwnd).as_bool() {
-            let borda = (6.0 * e) as i32;
-            let (esq, dir, cima, baixo) = (p.x < borda, p.x >= rc.right - borda, p.y < borda, p.y >= rc.bottom - borda);
-            let ht = match (esq, dir, cima, baixo) {
-                (true, _, true, _) => 13,
-                (_, true, true, _) => 14,
-                (true, _, _, true) => 16,
-                (_, true, _, true) => 17,
-                (true, _, _, _) => 10,
-                (_, true, _, _) => 11,
-                (_, _, true, _) => 12,
-                (_, _, _, true) => 15,
-                _ => 0,
-            };
-            if ht != 0 {
-                return ht;
-            }
-        }
-        let (x, y) = (p.x as f32 / e, p.y as f32 / e);
-        let em_botao = com_app(|a| a.est.alvos.iter().any(|al| al.r.contem(x, y))).unwrap_or(true);
-        if y < TOPO && !em_botao { 2 } else { 1 }
-    }
-}
-
-fn agir(hwnd: HWND, acao: Acao) {
-    if let Some(Some(m)) = com_app(|a| a.executar(acao)) {
-        modal(hwnd, m);
-    }
-}
-
-fn tecla(hwnd: HWND, t: Tecla) {
-    if let Some(Some(acao)) = com_app(|a| a.navegar(t)) {
-        agir(hwnd, acao);
-    }
-}
-
-fn modal(hwnd: HWND, m: Modal) {
-    let dono = hwnd.0 as isize;
+/// O caminho escolhido para `m` nas janelas de escolha do sistema; `None` se o usuário cancelou.
+fn perguntar(dono: isize, m: &Modal) -> Option<String> {
     match m {
-        Modal::Jogo => {
-            if let Some(pasta) = dialog::pick_folder(dono, "Escolha a pasta da instalação do jogo") {
-                com_app(|a| {
-                    a.est.cfg.game_dir = pasta;
-                    a.est.salvar_cfg();
-                    let st = setup::validar_pasta_jogo(&a.est.cfg.game_dir);
-                    a.est.avisar(st.ok(), st.mensagem());
-                });
+        Modal::Jogo => dialog::pick_folder(dono, "Escolha a pasta da instalação do jogo"),
+        Modal::Motor => dialog::pick_file(dono, "Escolha o executável do motor (larp.exe)", "Executáveis", "*.exe"),
+        Modal::Saves => dialog::pick_folder(dono, "Escolha a pasta da outra instalação ou a dos saves"),
+        Modal::SavesZip => dialog::pick_file(dono, "Escolha o ZIP com os saves", "Saves", "*.zip"),
+        Modal::Destino => dialog::pick_folder(dono, "Escolha onde instalar o Acontese"),
+        Modal::Pasta(_) => dialog::pick_folder(dono, "Escolha a pasta"),
+        Modal::Capa => dialog::pick_file(dono, "Escolha uma imagem PNG ou JPG para capa", "Imagens", "*.png;*.jpg;*.jpeg"),
+        Modal::PluginNeural => dialog::pick_folder(dono, "Escolha a pasta do plugin neural (DittoSR / futuro ANR)"),
+        Modal::PacoteZip => dialog::pick_file(dono, "Escolha o pacote assinado do Acontese AMD Legacy", "Pacotes", "*.zip"),
+        Modal::ExeDireto => dialog::save_file(
+            dono,
+            "Salvar executável de início direto",
+            "Jogar-Direto.exe",
+            "exe",
+            "Executável Windows",
+            "*.exe",
+        ),
+    }
+}
+
+impl App {
+    fn novo(mut cfg: Launcher, atualizado: Option<String>, tela: gfx::Tela, escala: f32) -> Self {
+        // Sincroniza eventuais alterações feitas no menu F10 dentro do jogo
+        larp_cfg::importar_de_settings(&mut cfg);
+        profiles::conferir(&mut cfg);
+        crate::i18n::definir(&cfg.idioma);
+
+        let pasta_ok = setup::validar_pasta_jogo(&cfg.game_dir).ok();
+        let wizard_ativo = !cfg.wizard_done || !pasta_ok;
+
+        let foto_inicial = fotografar(&cfg, false, None);
+        let comum = Arc::new(Comum {
+            cfg: Mutex::new(cfg.clone()),
+            foto: Mutex::new(foto_inicial.clone()),
+            tarefa: Mutex::new(None),
+            avisos: Mutex::new(Vec::new()),
+            refresh_foto: AtomicBool::new(true),
+            versao_foto: AtomicU64::new(0),
+            cancelar: AtomicBool::new(false),
+            exame: Mutex::new(None),
+            radv_aprovado: AtomicBool::new(false),
+            reiniciar: Mutex::new(None),
+            achado: Mutex::new(None),
+            instalado: Mutex::new(None),
+            mod_mudou: Mutex::new(None),
+            saves_achados: Mutex::new(None),
+        });
+
+        if let Some(v) = atualizado {
+            trava(&comum.avisos).push((true, format!("Atualizado para a versão {v}.")));
+        }
+
+        // O RADV sai sozinho se o Windows registrou uma queda de vídeo na última vez que o jogo abriu com ele.
+        #[cfg(windows)]
+        if let Some(aviso) = launch::conferir_queda_radv(&mut cfg) {
+            *trava(&comum.cfg) = cfg.clone();
+            trava(&comum.avisos).push((false, aviso.to_owned()));
+        }
+        vigiar(comum.clone());
+        examinar(comum.clone());
+        // acontese-amdlegacy: sem procurar versão nova ao abrir (build local, rede desligada em net.rs).
+
+        let now = Instant::now();
+        let aviso_projeto = cfg.aviso_visto != atualizar::versao_atual();
+        let mut app = App {
+            gfx: Gfx::nova(tela),
+            est: Estado {
+                cfg,
+                foto: foto_inicial,
+                tel: LiveTelemetry::default(),
+                pagina: Pagina::Inicio,
+                wizard_ativo,
+                wizard_etapa: 1,
+                inst: None,
+                subaba: 0,
+                scroll: 0.0,
+                scroll_max: 0.0,
+                mouse: None,
+                foco_ret: None,
+                tarefa: None,
+                alvos: Vec::new(),
+                rolavel: None,
+                foco: 0,
+                menu_idioma: false,
+                exame: None,
+                aceitou: false,
+                saves_achados: None,
+                aviso_projeto,
+                teclado: false,
+                apertado: None,
+                aviso: None,
+                escala,
+                maximizada: false,
+                pedidos: Vec::new(),
+                s: comum,
+                last_tel_poll: now - Duration::from_secs(5),
+                aba_desde: now,
+                animar_ate: now + Duration::from_millis(400),
+                foto_vista: 0,
+                relogio: now,
+                roteiro: Vec::new(),
+                roteiro_em: now,
+            },
+        };
+        if crate::instalador::pacote().is_some() {
+            app.est.wizard_ativo = true;
+            app.est.aviso_projeto = false;
+            app.est.inst = Some(instalar::Inst::nova());
+            app.procurar_jogo();
+        }
+        app.abrir_em(&std::env::args().collect::<Vec<_>>());
+        // Já no primeiro quadro: sem a lista, ele sairia com o pôr do sol desenhado.
+        app.gfx.definir_fundos(&app.est.foto.fundos);
+        app
+    }
+
+    #[cfg(not(windows))]
+    pub fn cancelar_tarefa(&self) {
+        self.est.s.cancelar.store(true, Ordering::Relaxed);
+    }
+
+    fn procurar_jogo(&mut self) {
+        let Some(i) = self.est.inst.as_mut().filter(|i| !i.procurando) else { return };
+        i.procurando = true;
+        let s = self.est.s.clone();
+        std::thread::spawn(move || {
+            sistema::iniciar_thread();
+            let achado = setup::procurar_jogo(Duration::from_secs(25), &AtomicBool::new(false));
+            *trava(&s.achado) = Some(achado);
+        });
+    }
+
+    /// O instalador fica sabendo onde está o jogo: decide o destino e, se já houver um Acontese lá, parte das escolhas dele.
+    fn jogo_do_instalador(&mut self, jogo: &Path) {
+        let est = &mut self.est;
+        let Some(i) = est.inst.as_mut() else { return };
+        let valida = setup::validar_pasta_jogo(&jogo.to_string_lossy()).ok();
+        if valida {
+            i.jogo_escolhido(jogo);
+        } else {
+            i.definir_destino(None);
+        }
+        self.destino_mudou();
+        self.est.cfg.game_dir = jogo.to_string_lossy().into_owned();
+        self.est.foto.pasta_ok = valida;
+        self.est.salvar_cfg();
+    }
+
+    fn destino_mudou(&mut self) {
+        let est = &mut self.est;
+        let Some(i) = est.inst.as_mut() else { return };
+        let mut idioma = est.cfg.idioma.clone();
+        let jogo = std::mem::take(&mut est.cfg.game_dir);
+        if i.atualizar {
+            est.cfg = Launcher::load();
+            if !i.idioma_clicado {
+                idioma.clone_from(&est.cfg.idioma);
+                crate::i18n::definir(&idioma);
+            }
+            i.modo = None;
+            i.mod_menu = est.cfg.mod_menu && crate::instalador::mod_instalado();
+        } else {
+            est.cfg = Launcher::default();
+            profiles::aplicar(&mut est.cfg, Perfil::Balanceado);
+            i.modo = Some(Perfil::Balanceado);
+        }
+        est.cfg.definir_idioma(&idioma);
+        est.cfg.game_dir = jogo;
+    }
+
+    /// `--tela <página>.<sub-aba>[.<rolagem>]` (`w<etapa>` = assistente, `i` = lista de idiomas, `a` = aviso do projeto) e `--idioma <tag>`:
+    /// abre direto numa tela, sem gravar nada. Serve para fotografar as telas nos testes.
+    fn abrir_em(&mut self, args: &[String]) {
+        let valor = |nome: &str| args.iter().position(|a| a == nome).and_then(|i| args.get(i + 1));
+        if let Some(tag) = valor("--idioma") {
+            crate::i18n::definir(tag);
+            if let Some(i) = &mut self.est.inst {
+                i.idioma_clicado = true;
             }
         }
-        Modal::Motor => {
-            if let Some(arq) = dialog::pick_file(dono, "Escolha o executável do motor (larp.exe)", "Executáveis", "*.exe") {
-                com_app(|a| {
-                    a.est.cfg.engine = arq;
-                    a.est.salvar_cfg();
-                    a.est.avisar(true, "Caminho do motor LARP atualizado.");
-                });
+        // `--roteiro cima,ok,4,...`: percorre as telas sozinho, para testar o instalador inteiro. Um número são segundos parado.
+        if let Some(r) = valor("--roteiro") {
+            self.est.roteiro = r.split(',').rev().map(str::to_owned).collect();
+        }
+        let Some(tela) = valor("--tela") else { return };
+        let e = &mut self.est;
+        e.wizard_ativo = tela.starts_with('w');
+        e.menu_idioma = tela == "i";
+        e.aviso_projeto = tela == "a";
+        if let Some(i) = &mut e.inst {
+            i.etapa = tela.trim_start_matches('w').parse().unwrap_or(1).clamp(1, instalar::ULTIMA);
+            e.wizard_ativo = true;
+            return;
+        }
+        let n: Vec<usize> = tela.trim_start_matches('w').split('.').map(|p| p.parse().unwrap_or(0)).collect();
+        if e.wizard_ativo {
+            e.wizard_etapa = n[0].clamp(1, 5) as u8;
+        } else {
+            e.pagina = Pagina::ALL[n[0].min(Pagina::ALL.len() - 1)].0;
+            e.subaba = n.get(1).copied().unwrap_or(0) as u8;
+            e.scroll = n.get(2).copied().unwrap_or(0) as f32;
+            // Já com o conteúdo, para a rolagem pedida valer.
+            if e.pagina == Pagina::Correcoes {
+                e.exame = Some(telas::examinar(&e.cfg, e.foto.hw.vendor));
             }
         }
-        Modal::Pasta(campo) => {
-            if let Some(pasta) = dialog::pick_folder(dono, "Escolha a pasta") {
-                com_app(|a| {
-                    match campo {
-                        Campo::Dados => a.est.cfg.data_dir = pasta,
-                        Campo::Cache => a.est.cfg.cache_dir = pasta,
-                        Campo::Logs => a.est.cfg.logs_dir = pasta,
-                    }
-                    a.est.salvar_cfg();
-                    a.est.avisar(true, "Pasta salva.");
-                });
+    }
+
+    /// Aplica o caminho escolhido em `perguntar`.
+    fn escolhido(&mut self, m: Modal, caminho: String) {
+        let est = &mut self.est;
+        match m {
+            Modal::Jogo if est.inst.is_some() => {
+                let pasta = setup::ajustar_pasta(Path::new(&caminho));
+                self.jogo_do_instalador(&pasta);
             }
-        }
-        Modal::Capa => {
-            if let Some(arq) = dialog::pick_file(dono, "Escolha uma imagem PNG ou JPG para capa", "Imagens", "*.png;*.jpg;*.jpeg") {
-                com_app(|a| {
-                    a.est.cfg.capa = arq;
-                    a.est.salvar_cfg();
-                    a.est.avisar(true, "Imagem de fundo atualizada.");
-                });
+            Modal::Destino => {
+                let jogo = PathBuf::from(&est.cfg.game_dir);
+                if let Some(i) = est.inst.as_mut() {
+                    i.definir_destino(Some(crate::instalador::destino_escolhido(Path::new(&caminho), &jogo)));
+                }
+                self.destino_mudou();
+                self.est.salvar_cfg();
             }
-        }
-        Modal::PluginNeural => {
-            if let Some(pasta) = dialog::pick_folder(dono, "Escolha a pasta do plugin neural (DittoSR / futuro ANR)") {
-                com_app(|a| {
-                    a.est.cfg.neural_plugin_path = pasta;
-                    a.est.salvar_cfg();
-                    a.est.avisar(true, "Slot de plugin neural atualizado.");
-                });
+            Modal::Jogo => {
+                est.cfg.game_dir = caminho;
+                est.salvar_cfg();
+                let st = setup::validar_pasta_jogo(&est.cfg.game_dir);
+                est.avisar(st.ok(), st.mensagem());
             }
-        }
-        Modal::PacoteZip => {
-            if let Some(zip) = dialog::pick_file(dono, "Escolha o pacote assinado do Acontese AMD Legacy", "Pacotes", "*.zip") {
-                com_app(|a| {
-                    iniciar_instalar_arquivo(a.est.s.clone(), a.est.cfg.clone(), PathBuf::from(zip), a.est.foto.hw.vendor);
-                });
+            Modal::Saves => iniciar_importar_saves(est.s.clone(), Origem::Pasta(caminho.into()), est.cfg.clone()),
+            Modal::SavesZip => iniciar_importar_saves(est.s.clone(), Origem::Zip(caminho.into()), est.cfg.clone()),
+            Modal::Motor => {
+                est.cfg.engine = caminho;
+                est.salvar_cfg();
+                est.avisar(true, "Caminho do motor LARP atualizado.");
             }
-        }
-        Modal::ExeDireto => {
-            if let Some(destino) = dialog::save_file(
-                dono,
-                "Salvar executável de início direto",
-                "Jogar-Direto.exe",
-                "exe",
-                "Executável Windows",
-                "*.exe",
-            ) {
-                com_app(|a| {
-                    a.est.salvar_cfg();
-                    let exe = std::env::current_exe().unwrap_or_else(|_| config::exe_dir().join(config::NOME_EXE));
-                    match icone::criar_exe_direto(&exe, Path::new(&destino)) {
-                        Ok(salvo) => a.est.avisar(true, format!("Executável direto criado em {}", salvo.display())),
-                        Err(e) => a.est.avisar(false, e),
-                    }
-                });
+            Modal::Pasta(campo) => {
+                match campo {
+                    Campo::Dados => est.cfg.data_dir = caminho,
+                    Campo::Cache => est.cfg.cache_dir = caminho,
+                    Campo::Logs => est.cfg.logs_dir = caminho,
+                }
+                est.salvar_cfg();
+                est.avisar(true, "Pasta salva.");
+            }
+            Modal::Capa => {
+                est.cfg.capa = caminho;
+                est.salvar_cfg();
+                est.avisar(true, "Imagem de fundo atualizada.");
+            }
+            Modal::PluginNeural => {
+                est.cfg.neural_plugin_path = caminho;
+                est.salvar_cfg();
+                est.avisar(true, "Slot de plugin neural atualizado.");
+            }
+            Modal::PacoteZip => iniciar_instalar_arquivo(est.s.clone(), est.cfg.clone(), PathBuf::from(caminho), est.foto.hw.vendor),
+            Modal::ExeDireto => {
+                est.salvar_cfg();
+                let exe = std::env::current_exe().unwrap_or_else(|_| config::exe_dir().join(config::NOME_EXE));
+                match icone::criar_exe_direto(&exe, Path::new(&caminho)) {
+                    Ok(salvo) => est.avisar(true, format!("Executável direto criado em {}", salvo.display())),
+                    Err(e) => est.avisar(false, e),
+                }
             }
         }
     }
 }
 
 impl App {
-    /// Uma volta do relógio (a cada 33 ms): volta as teclas do controle e se a tela precisa ser redesenhada.
-    fn tick(&mut self) -> (Vec<Tecla>, bool) {
+    /// Se a última partida com o RADV derrubou o vídeo, volta ao driver da AMD, avisa e devolve `true`.
+    fn queda_do_radv(&mut self) -> bool {
+        #[cfg(windows)]
+        if let Some(aviso) = launch::conferir_queda_radv(&mut self.est.cfg) {
+            *trava(&self.est.s.cfg) = self.est.cfg.clone();
+            self.est.avisar(false, aviso);
+            return true;
+        }
+        false
+    }
+
+    /// Uma volta do relógio (a cada 33 ms); `true` se a tela precisa ser redesenhada.
+    fn tick(&mut self) -> bool {
         let mut sujo = false;
         // A foto de background só é copiada quando muda.
+        if let Some(e) = self.est.s.exame.try_lock().ok().and_then(|mut g| g.take()) {
+            self.est.exame = Some(e);
+            sujo = true;
+        }
+        if !self.est.roteiro.is_empty() && Instant::now() >= self.est.roteiro_em && !self.est.ocupado() {
+            let passo = self.est.roteiro.pop().unwrap_or_default();
+            let pausa = passo.parse::<f32>().unwrap_or(0.4);
+            self.est.roteiro_em = Instant::now() + Duration::from_secs_f32(pausa);
+            let t = match passo.as_str() {
+                "cima" => Some(Tecla::Cima),
+                "ok" => Some(Tecla::Confirmar),
+                _ => None,
+            };
+            // Num roteiro de teste, a janela de escolha pode segurar a tela.
+            if let Some(m) = t.and_then(|t| self.navegar(t)).and_then(|a| self.executar(a))
+                && let Some(caminho) = perguntar(0, &m)
+            {
+                self.escolhido(m, caminho);
+            }
+            sujo = true;
+        }
+        let achado = self.est.s.achado.try_lock().ok().and_then(|mut g| g.take());
+        if let Some(achado) = achado {
+            if let Some(i) = self.est.inst.as_mut() {
+                i.procurando = false;
+            }
+            // Se a pessoa já escolheu uma pasta enquanto a busca corria, vale a dela.
+            if let Some(jogo) = achado.filter(|_| !self.est.foto.pasta_ok) {
+                self.jogo_do_instalador(&jogo);
+            }
+            sujo = true;
+        }
+        let instalado = self.est.s.instalado.try_lock().ok().and_then(|mut g| g.take());
+        if let (Some(avisos), Some(i)) = (instalado, self.est.inst.as_mut()) {
+            i.feito = Some(avisos);
+            i.etapa = instalar::ULTIMA;
+            // O que foi instalado pode usar outra pasta de saves (uma versão antiga que já estava ali).
+            self.est.cfg = Launcher::load();
+            *trava(&self.est.s.cfg) = self.est.cfg.clone();
+            self.est.trocar_tela();
+            sujo = true;
+        }
+        let mod_mudou = self.est.s.mod_mudou.try_lock().ok().and_then(|mut g| g.take());
+        if let Some(tem) = mod_mudou {
+            self.est.cfg.mod_menu = tem;
+            self.est.salvar_cfg();
+        }
+        let achados = self.est.s.saves_achados.try_lock().ok().and_then(|mut g| g.take());
+        if achados.is_some() {
+            self.est.saves_achados = achados;
+            sujo = true;
+        }
+        if self.est.s.radv_aprovado.swap(false, Ordering::Relaxed) {
+            self.est.cfg.radv = true;
+            self.est.salvar_cfg();
+        }
         let versao = self.est.s.versao_foto.load(Ordering::Relaxed);
         let copia = if versao != self.est.foto_vista { self.est.s.foto.try_lock().ok().map(|g| g.clone()) } else { None };
         if let Some(foto) = copia {
@@ -799,8 +800,10 @@ impl App {
 
             if acabou_de_fechar {
                 larp_cfg::importar_de_settings(&mut self.est.cfg);
+                profiles::conferir(&mut self.est.cfg);
                 let _ = self.est.cfg.save();
                 *trava(&self.est.s.cfg) = self.est.cfg.clone();
+                self.queda_do_radv();
             }
             sujo = true;
         }
@@ -818,10 +821,8 @@ impl App {
             && let Some((exe, tag)) = rei.take()
         {
             let _ = std::process::Command::new(exe).args(["--atualizado", &tag]).spawn();
-            // SAFETY: fecha este launcher antigo para o novo assumir.
-            unsafe {
-                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(self.est.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
-            }
+            // Este launcher antigo fecha para o novo assumir.
+            self.est.pedidos.push(Pedido::Fechar);
         }
 
         // Poll de telemetria a cada ~450 ms
@@ -832,6 +833,18 @@ impl App {
             self.est.tel.poll(&logs.join("telemetry.jsonl"), &logs.join("play.log"));
             let depois = (self.est.tel.samples.len(), self.est.tel.latest().map(|s| s.uptime_ms), self.est.tel.log_alerts.len());
             sujo |= antes != depois;
+            // Quem vai direto no Jogar também prepara: o motor segura o menu até terminar.
+            // O registro pode ser de uma partida que terminou com o launcher fechado: a primeira linha diz se ainda vale.
+            let driver = &self.est.foto.hw.driver_version;
+            if self.est.tel.shaders_prontos && !self.est.foto.cache.prontos && self.est.tel.cabecalho == launch::cabecalho_do_registro(driver) {
+                self.est.tel.shaders_prontos = false;
+                let (s, cache, driver) = (self.est.s.clone(), self.est.cfg.cache_path(), driver.clone());
+                std::thread::spawn(move || {
+                    if setup::marcar_prontos_pela_partida(&cache, &driver) {
+                        s.refresh_foto.store(true, Ordering::Relaxed);
+                    }
+                });
+            }
         }
 
         // O aviso aparece e some com fade; expira após 5 s.
@@ -846,80 +859,46 @@ impl App {
         sujo |= self.gfx.tick_fundos();
         sujo |= Instant::now() < self.est.animar_ate;
 
-        (self.ler_pad(), sujo)
+        sujo
     }
 
-    fn ler_pad(&mut self) -> Vec<Tecla> {
-        let mut out = Vec::new();
-        let agora = Instant::now();
-        if self.est.pad_slot.is_none()
-            && self.est.pad_procurado.is_none_or(|p| agora.duration_since(p) >= Duration::from_secs(2))
-        {
-            self.est.pad_procurado = Some(agora);
-            for slot in 0..4 {
-                let mut st = XINPUT_STATE::default();
-                // SAFETY: struct válida.
-                if unsafe { XInputGetState(slot, &mut st) } == 0 {
-                    self.est.pad_slot = Some(slot);
-                    break;
-                }
-            }
-        }
-        let Some(slot) = self.est.pad_slot else { return out };
-        let mut st = XINPUT_STATE::default();
-        // SAFETY: struct válida.
-        if unsafe { XInputGetState(slot, &mut st) } != 0 {
-            self.est.pad_slot = None;
-            self.est.pad_botoes = 0;
-            return out;
-        }
-        let b = st.Gamepad.wButtons.0;
-        let pressed = b & !self.est.pad_botoes;
-        self.est.pad_botoes = b;
-        for (bit, t) in [
-            (0x0001u16, Tecla::Cima),
-            (0x0002, Tecla::Baixo),
-            (0x0004, Tecla::Esquerda),
-            (0x0008, Tecla::Direita),
-            (0x1000, Tecla::Confirmar), // A
-            (0x2000, Tecla::Voltar),    // B
-            (0x0100, Tecla::AbaAnterior), // LB
-            (0x0200, Tecla::AbaSeguinte), // RB
-        ] {
-            if pressed & bit != 0 {
-                out.push(t);
-            }
-        }
-        out
+    /// O ponto da janela (em pixels) nas medidas das telas, já espelhado em árabe.
+    fn ponto(&self, px: f32, py: f32) -> (f32, f32) {
+        (self.gfx.espelha_x(px / self.est.escala), py / self.est.escala)
     }
 
     fn mover(&mut self, px: f32, py: f32) -> bool {
         let fora = self.est.mouse.is_none();
-        self.est.mouse = Some((px / self.est.escala, py / self.est.escala));
+        self.est.mouse = Some(self.ponto(px, py));
         self.est.teclado = false;
         fora
     }
 
     fn apertar(&mut self, px: f32, py: f32) {
-        let (x, y) = (px / self.est.escala, py / self.est.escala);
+        let (x, y) = self.ponto(px, py);
         self.est.mouse = Some((x, y));
-        self.est.apertado = self.est.alvos.iter().rev().find(|a| a.r.contem(x, y)).map(|a| a.acao.clone());
+        self.est.apertado = self.est.alvo_em(x, y).map(|a| a.acao.clone());
     }
 
     fn soltar_botao(&mut self, px: f32, py: f32) -> Option<Acao> {
-        let (x, y) = (px / self.est.escala, py / self.est.escala);
+        let (x, y) = self.ponto(px, py);
         let ap = self.est.apertado.take()?;
-        let sobre = self.est.alvos.iter().rev().find(|a| a.r.contem(x, y)).map(|a| &a.acao);
+        let sobre = self.est.alvo_em(x, y).map(|a| &a.acao);
         (sobre == Some(&ap)).then_some(ap)
     }
 
     fn sobre_alvo(&self) -> bool {
-        self.est.mouse.is_some_and(|(x, y)| self.est.alvos.iter().any(|a| a.r.contem(x, y)))
+        self.est.mouse.is_some_and(|(x, y)| self.est.alvo_em(x, y).is_some())
     }
 
     fn navegar(&mut self, t: Tecla) -> Option<Acao> {
-        if t == Tecla::JogarAtalho {
-            return Some(Acao::Jogar);
+        // Com o aviso do projeto na frente, só ele responde.
+        let aviso = self.est.aviso_projeto && !self.est.ocupado();
+        match t {
+            Tecla::Voltar if aviso => return Some(Acao::FecharAviso),
+            Tecla::JogarAtalho | Tecla::AbaAnterior | Tecla::AbaSeguinte if aviso => return None,
+            Tecla::JogarAtalho => return Some(Acao::Jogar),
+            _ => {}
         }
         self.est.teclado = true;
         let focaveis: Vec<usize> = self
@@ -952,14 +931,20 @@ impl App {
                 if let Some(a) = self.est.alvos.get(self.est.foco)
                     && let Acao::CiclarOpcao { chave, .. } = a.acao
                 {
-                    let passo = if t == Tecla::Direita { 1 } else { -1 };
+                    let passo = if (t == Tecla::Direita) != crate::i18n::rtl() { 1 } else { -1 };
                     return Some(Acao::CiclarOpcao { chave, passo });
                 }
             }
             Tecla::Confirmar => {
-                if let Some(a) = self.est.alvos.get(self.est.foco) {
+                // O foco começa no botão de minimizar, que não é do teclado.
+                if let Some(a) = self.est.alvos.get(self.est.foco).filter(|a| a.focavel) {
                     return Some(a.acao.clone());
                 }
+            }
+            Tecla::Voltar if self.est.menu_idioma => return Some(Acao::MenuIdioma),
+            Tecla::Voltar if self.est.inst.is_some() => {
+                let etapa = self.est.inst.as_ref().map_or(1, |i| i.etapa);
+                return (etapa > 1 && etapa < instalar::ULTIMA).then(|| Acao::InstPasso(etapa - 1));
             }
             Tecla::Voltar if self.est.wizard_ativo => {
                 if self.est.wizard_etapa > 1 {
@@ -969,31 +954,15 @@ impl App {
             }
             _ => {}
         }
-        self.est.foco_ret = self.est.alvos.get(self.est.foco).map(|a| a.r);
+        self.est.mostrar_foco();
         None
     }
 
     fn executar(&mut self, acao: Acao) -> Option<Modal> {
         match acao {
-            Acao::Minimizar => {
-                // SAFETY: minimiza nossa janela.
-                unsafe { windows::Win32::UI::WindowsAndMessaging::SendMessageW(self.est.hwnd, WM_SYSCOMMAND, Some(WPARAM(SC_MINIMIZE as usize)), Some(LPARAM(0))) };
-            }
-            Acao::Fechar => {
-                // SAFETY: fecha nossa janela.
-                unsafe {
-                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(self.est.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
-                }
-            }
-            Acao::Maximizar => {
-                use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SC_MAXIMIZE, SC_RESTORE};
-                // Pela fila de mensagens: o WM_SIZE que vem em seguida precisa do App livre para redimensionar o desenho.
-                // SAFETY: maximiza ou restaura nossa janela.
-                unsafe {
-                    let cmd = if IsZoomed(self.est.hwnd).as_bool() { SC_RESTORE } else { SC_MAXIMIZE };
-                    let _ = PostMessageW(Some(self.est.hwnd), WM_SYSCOMMAND, WPARAM(cmd as usize), LPARAM(0));
-                }
-            }
+            Acao::Minimizar => self.est.pedidos.push(Pedido::Minimizar),
+            Acao::Maximizar => self.est.pedidos.push(Pedido::Maximizar),
+            Acao::Fechar => self.est.pedidos.push(Pedido::Fechar),
             Acao::Aba(p) => {
                 if self.est.wizard_ativo || self.est.pagina != p {
                     self.est.subaba = 0;
@@ -1046,8 +1015,17 @@ impl App {
                     self.est.avisar(false, "Aguarde a tarefa atual terminar.");
                     return None;
                 }
+                // Na primeira vez no Linux, Jogar prepara o Proton em vez de falhar.
+                #[cfg(not(windows))]
+                if crate::proton::estado() != crate::proton::Estado::Pronto {
+                    iniciar_proton(self.est.s.clone());
+                    return None;
+                }
+                if self.queda_do_radv() {
+                    return None;
+                }
                 self.est.tel.reset();
-                match launch::play(&self.est.cfg, self.est.foto.hw.vendor) {
+                match launch::play(&self.est.cfg, &self.est.foto.hw) {
                     Ok(msg) => {
                         self.est.avisar(true, msg);
                         self.est.s.refresh_foto.store(true, Ordering::Relaxed);
@@ -1072,33 +1050,109 @@ impl App {
             Acao::InstalarDeArquivo => return Some(Modal::PacoteZip),
             Acao::CriarExeDireto => return Some(Modal::ExeDireto),
             Acao::AplicarPerfil(p) => {
-                profiles::aplicar(&mut self.est.cfg, p, Some(&self.est.foto.hw));
+                profiles::aplicar(&mut self.est.cfg, p);
+                if let Some(i) = self.est.inst.as_mut() {
+                    i.modo = Some(p);
+                    if p.recomendado() {
+                        self.est.salvar_cfg();
+                        return None;
+                    }
+                }
                 self.est.salvar_cfg();
-                self.est.avisar(true, format!("Perfil \"{}\" aplicado.", p.titulo()));
+                if p.recomendado() {
+                    self.est.avisar(true, format!("Modo \"{}\" aplicado.", p.titulo()));
+                } else {
+                    self.est.avisar(false, "Ultra qualidade não é recomendado para jogar: é pesado demais para a RX 580 e existe só para desenvolvimento.");
+                }
+            }
+            Acao::MenuIdioma => {
+                self.est.menu_idioma = !self.est.menu_idioma;
+                self.est.foco = 0;
+            }
+            Acao::DefinirIdioma(tag) => {
+                self.est.menu_idioma = false;
+                if let Some(i) = &mut self.est.inst {
+                    i.idioma_clicado = true;
+                }
+                self.est.cfg.definir_idioma(tag);
+                crate::i18n::definir(tag);
+                self.est.salvar_cfg();
+                self.est.trocar_tela();
             }
             Acao::CorrigirTudo => iniciar_corrigir_tudo(self.est.s.clone(), self.est.cfg.clone(), self.est.foto.hw.clone()),
+            Acao::Examinar => {
+                self.est.exame = None;
+                examinar(self.est.s.clone());
+            }
+            #[cfg(windows)]
+            Acao::AceitarRiscos => self.est.aceitou = !self.est.aceitou,
+            #[cfg(windows)]
+            Acao::CorrecaoLigar | Acao::CorrecaoDesligar => {
+                // A segunda conferência do aceite: o botão pode ter sido acionado pelo teclado.
+                if acao == Acao::CorrecaoLigar && !self.est.aceitou {
+                    return None;
+                }
+                self.est.aceitou = false;
+                iniciar_correcao(self.est.s.clone(), acao == Acao::CorrecaoLigar);
+            }
+            #[cfg(windows)]
+            Acao::RadvLigar => {
+                if self.est.aceitou {
+                    self.est.aceitou = false;
+                    iniciar_radv(self.est.s.clone(), self.est.cfg.clone(), self.est.foto.hw.vendor);
+                }
+            }
+            #[cfg(windows)]
+            Acao::RadvDesligar => {
+                self.est.cfg.radv = false;
+                self.est.salvar_cfg();
+                self.est.avisar(true, "RADV desligado: o jogo volta a usar o driver da AMD.");
+            }
+            #[cfg(not(windows))]
+            Acao::PrepararProton => iniciar_proton(self.est.s.clone()),
             Acao::BaixarNvidia => iniciar_baixar_nvidia(self.est.s.clone(), self.est.cfg.clone()),
             Acao::BaixarAgility => iniciar_baixar_agility(self.est.s.clone(), self.est.cfg.clone(), self.est.foto.hw.vendor),
             Acao::AplicarNvProfile(mb) => iniciar_nv_profile(self.est.s.clone(), self.est.cfg.clone(), mb),
             Acao::BaixarMotor => iniciar_baixar_motor(self.est.s.clone(), self.est.cfg.clone(), self.est.foto.hw.vendor),
-            Acao::PreloadShaders => iniciar_preload(self.est.s.clone(), self.est.cfg.clone(), self.est.foto.hw.vendor),
+            Acao::PreloadShaders => {
+                if !self.queda_do_radv() {
+                    iniciar_preload(self.est.s.clone(), self.est.cfg.clone(), self.est.foto.hw.clone());
+                }
+            }
             Acao::CancelarTarefa => {
                 self.est.s.cancelar.store(true, Ordering::Relaxed);
             }
             Acao::MigrarSaves(idx) => {
                 if let Some(src) = self.est.foto.saves_legados.get(idx).cloned() {
-                    iniciar_migrar_saves(self.est.s.clone(), src.origem, self.est.cfg.clone());
+                    iniciar_importar_saves(self.est.s.clone(), Origem::Pasta(src.origem), self.est.cfg.clone());
+                }
+            }
+            Acao::ImportarSaves => return Some(Modal::Saves),
+            Acao::ImportarZip => return Some(Modal::SavesZip),
+            Acao::ProcurarSaves => iniciar_procurar_saves(self.est.s.clone(), self.est.cfg.clone()),
+            Acao::ImportarDe(p) => iniciar_importar_saves(self.est.s.clone(), Origem::Pasta(p), self.est.cfg.clone()),
+            Acao::UsarPronto(i) => iniciar_importar_saves(self.est.s.clone(), Origem::Pronto(i), self.est.cfg.clone()),
+            Acao::FecharAviso => {
+                self.est.aviso_projeto = false;
+                self.est.foco = 0;
+                self.est.cfg.aviso_visto = atualizar::versao_atual().to_owned();
+                self.est.salvar_cfg();
+                self.est.animar(260);
+            }
+            Acao::CopiarPix => {
+                if sistema::copiar(projeto::PIX) {
+                    self.est.avisar(true, "Chave Pix copiada. Valeu demais pela força!");
+                } else {
+                    self.est.avisar(false, "Não consegui copiar para a área de transferência.");
                 }
             }
             Acao::CiclarOpcao { chave, passo } => {
                 opcoes::ciclar(&mut self.est.cfg, chave, passo);
-                self.est.cfg.perfil = "custom".to_owned();
                 self.est.salvar_cfg();
             }
             Acao::DefinirOpcao { chave, valor } => {
                 if opcoes::atual(&self.est.cfg, chave) != valor {
                     opcoes::definir(&mut self.est.cfg, chave, valor);
-                    self.est.cfg.perfil = "custom".to_owned();
                     self.est.salvar_cfg();
                 }
             }
@@ -1144,7 +1198,7 @@ impl App {
             }
             Acao::CopiarMultiAi => {
                 let txt = self.est.tel.resumo_multi_ia();
-                if copiar_clipboard(self.est.hwnd, &txt) {
+                if sistema::copiar(&txt) {
                     self.est.avisar(true, "Resumo Multi-IA copiado para a área de transferência!");
                 } else {
                     self.est.avisar(false, "Não consegui copiar para a área de transferência.");
@@ -1172,8 +1226,70 @@ impl App {
                 let exe = std::env::current_exe().unwrap_or_else(|_| config::exe_dir().join(config::NOME_EXE));
 
                 match icone::criar_atalhos(&exe) {
-                    Ok(_) => self.est.avisar(true, "Atalhos criados na Área de Trabalho e Menu Iniciar!"),
+                    Ok(_) if cfg!(windows) => self.est.avisar(true, "Atalhos criados na Área de Trabalho e Menu Iniciar!"),
+                    Ok(_) => self.est.avisar(true, "Atalho criado no menu de aplicativos."),
                     Err(e) => self.est.avisar(false, e),
+                }
+            }
+            Acao::ModInstalar => iniciar_mod(self.est.s.clone()),
+            Acao::ModRemover => match crate::instalador::remover_mod() {
+                Ok(()) => {
+                    self.est.cfg.mod_menu = false;
+                    self.est.salvar_cfg();
+                    self.est.avisar(true, "Mod menu removido.");
+                }
+                Err(e) => self.est.avisar(false, e),
+            },
+            #[cfg(not(windows))]
+            Acao::Desinstalar if !sistema::tem_dialogo() => self.est.avisar(false, crate::instalador::como_desinstalar()),
+            Acao::Desinstalar => {
+                // Outro processo pergunta e remove: este precisa fechar para o Windows deixar apagar o executável.
+                let r = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--desinstalar").spawn());
+                match r {
+                    Ok(_) => self.est.pedidos.push(Pedido::Fechar),
+                    Err(e) => self.est.avisar(false, format!("não deu para desinstalar: {e}")),
+                }
+            }
+            Acao::InstPasso(n) => {
+                if let Some(i) = self.est.inst.as_mut().filter(|i| i.feito.is_none()) {
+                    i.etapa = n.clamp(1, instalar::ULTIMA - 1);
+                    self.est.trocar_tela();
+                }
+            }
+            Acao::InstProcurar => self.procurar_jogo(),
+            Acao::InstDestino => return Some(Modal::Destino),
+            Acao::InstMod => {
+                if let Some(i) = self.est.inst.as_mut() {
+                    i.mod_menu = !i.mod_menu;
+                }
+            }
+            Acao::InstAtalhos => {
+                if let Some(i) = self.est.inst.as_mut() {
+                    i.atalhos = !i.atalhos;
+                }
+            }
+            Acao::InstInstalar => {
+                if let Some(i) = &self.est.inst
+                    && let Some((destino, _)) = &i.destino
+                {
+                    let escolhas = crate::instalador::Escolhas {
+                        jogo: PathBuf::from(&self.est.cfg.game_dir),
+                        destino: destino.clone(),
+                        idioma: Some(self.est.cfg.idioma.clone()),
+                        modo: i.modo,
+                        mod_menu: Some(i.mod_menu),
+                        atalhos: i.atalhos,
+                    };
+                    iniciar_instalacao(self.est.s.clone(), escolhas);
+                }
+            }
+            Acao::InstAbrir => {
+                let destino = self.est.inst.as_ref().and_then(|i| i.destino.clone());
+                if let Some((destino, _)) = destino {
+                    match std::process::Command::new(destino.join(crate::instalador::NOME)).current_dir(&destino).spawn() {
+                        Ok(_) => self.est.pedidos.push(Pedido::Fechar),
+                        Err(e) => self.est.avisar(false, format!("não deu para abrir o launcher: {e}")),
+                    }
                 }
             }
             Acao::AbrirGuia => {
@@ -1196,10 +1312,11 @@ impl App {
         let (w, h) = self.gfx.tamanho();
         let janela = Ret::new(0.0, 0.0, w, h);
         self.est.alvos.clear();
-        let heroi = !self.est.wizard_ativo && self.est.pagina == Pagina::Inicio;
+        self.est.rolavel = None;
+        let heroi = self.est.inst.is_some() || (!self.est.wizard_ativo && self.est.pagina == Pagina::Inicio);
         let enq = if heroi { Enquadra::Heroi } else { Enquadra::Centro };
 
-        // Fundo: a arte nítida na tela inicial; desfocada e escurecida nas outras.
+        // Fundo: a arte nítida na tela inicial e no instalador; desfocada e escurecida nas outras.
         if heroi {
             self.gfx.fundo(janela, janela, enq, false, 1.0);
             self.gfx.degrade(
@@ -1235,8 +1352,7 @@ impl App {
         }
 
         // Botões da janela (os primeiros alvos: continuam valendo por cima de uma tarefa em andamento).
-        // SAFETY: só consulta se a janela está maximizada.
-        let maxi = unsafe { IsZoomed(self.est.hwnd) }.as_bool();
+        let maxi = self.est.maximizada;
         let botoes = [
             (ic::MIN, Acao::Minimizar),
             (if maxi { ic::RESTAURAR } else { ic::MAX }, Acao::Maximizar),
@@ -1278,9 +1394,15 @@ impl App {
             theme::VERMELHO_AMD,
         );
 
+        if let Some(i) = &self.est.inst {
+            instalar::barra_lateral(&self.gfx, i);
+        }
+        let paginas = if self.est.inst.is_some() { &[][..] } else { &Pagina::ALL[..] };
         let mut ny = 88.0;
-        for (pag, nome, icone) in Pagina::ALL {
-            let r = Ret::new(14.0, ny, SIDEBAR_W - 28.0, 42.0);
+        // Numa janela baixa, os itens se apertam para não encostar no "Primeiros passos".
+        let passo = ((h - 192.0 - ny) / Pagina::ALL.len() as f32).clamp(32.0, 46.0);
+        for &(pag, nome, icone) in paginas {
+            let r = Ret::new(14.0, ny, SIDEBAR_W - 28.0, passo - 4.0);
             let ativa = !self.est.wizard_ativo && self.est.pagina == pag;
             let hover = self.est.hover_em(&r);
             if ativa {
@@ -1310,14 +1432,15 @@ impl App {
                 if ativa || hover { theme::TEXTO } else { theme::TEXTO_DIM },
             );
             self.est.alvos.push(Alvo { r, acao: Acao::Aba(pag), focavel: true });
-            ny += 46.0;
+            ny += passo;
         }
 
         // Pé da barra: o horizonte de Leonida (desenhado, não vem do jogo), o atalho para os
         // primeiros passos e a versão alinhada com a barra inferior. A placa foi para a barra inferior.
         let pe = Ret::new(0.0, h - 150.0, SIDEBAR_W - 1.0, 150.0);
-        self.gfx.horizonte(pe, 0.6);
         let r_wiz = Ret::new(14.0, pe.y - 42.0, SIDEBAR_W - 28.0, 34.0);
+        if self.est.inst.is_none() {
+        self.gfx.horizonte(pe, 0.6);
         theme::botao(
             &self.gfx,
             r_wiz,
@@ -1331,6 +1454,21 @@ impl App {
             theme::foco(&self.gfx, r_wiz, 8.0);
         }
         self.est.alvos.push(Alvo { r: r_wiz, acao: Acao::AbrirWizard(1), focavel: true });
+        }
+
+        // O idioma, logo acima da versão.
+        let r_idi = Ret::new(14.0, h - 76.0, SIDEBAR_W - 28.0, 32.0);
+        let (h_idi, aberto) = (self.est.hover_em(&r_idi), self.est.menu_idioma);
+        self.gfx.arredondado(r_idi, 10.0, theme::FUNDO.a(0.6));
+        self.gfx.contorno(r_idi, 10.0, if h_idi || aberto { theme::BORDA_FORTE } else { theme::BORDA }, 1.0);
+        self.gfx.texto_meio(ic::GLOBO, Estilo::IconeP, Ret::new(r_idi.x + 12.0, r_idi.y, 18.0, r_idi.h), Alinha::Esq, theme::CIANO);
+        let idioma = crate::i18n::nome(crate::i18n::atual()).unwrap_or("English");
+        self.gfx.texto_meio(idioma, Estilo::FortePequeno, Ret::new(r_idi.x + 38.0, r_idi.y, r_idi.w - 64.0, r_idi.h), Alinha::Esq, if h_idi || aberto { theme::TEXTO } else { theme::TEXTO_DIM });
+        self.gfx.texto_meio(ic::CIMA, Estilo::IconeP, Ret::new(r_idi.direita() - 26.0, r_idi.y, 16.0, r_idi.h), Alinha::Centro, theme::TEXTO_SUAVE);
+        if self.est.focado_em(&r_idi) {
+            theme::foco(&self.gfx, r_idi, 10.0);
+        }
+        self.est.alvos.push(Alvo { r: r_idi, acao: Acao::MenuIdioma, focavel: true });
 
         let ver = format!("v{}", atualizar::versao_atual());
         let (st_txt, st_cor) = if self.est.foto.nova_versao.is_some() {
@@ -1357,7 +1495,9 @@ impl App {
         let fade = 1.0 - (1.0 - t) * (1.0 - t);
         let em_camada = fade < 0.999 && self.gfx.camada(main_area, fade);
         let mut alvos_conteudo = Vec::new();
-        if self.est.wizard_ativo {
+        if self.est.inst.is_some() {
+            instalar::desenhar(&self.gfx, janela, main_area, &self.est, &mut alvos_conteudo);
+        } else if self.est.wizard_ativo {
             wizard::desenhar(&self.gfx, janela, main_area, &self.est, &mut alvos_conteudo);
         } else {
             telas::desenhar(&self.gfx, janela, conteudo, &mut self.est, &mut alvos_conteudo);
@@ -1369,7 +1509,51 @@ impl App {
             let barra = Ret::new(main_area.x, h - barra_h, main_area.w, barra_h);
             telas::barra_inferior(&self.gfx, janela, barra, &self.est, &mut alvos_conteudo, heroi);
         }
+        if let Some((quais, _)) = &mut self.est.rolavel {
+            let antes = self.est.alvos.len();
+            *quais = quais.start + antes..quais.end + antes;
+        }
         self.est.alvos.extend(alvos_conteudo);
+
+        // A lista de idiomas, por cima da tela: clicar fora fecha.
+        if self.est.menu_idioma {
+            let idiomas: Vec<_> = crate::i18n::idiomas().collect();
+            let lh = 34.0;
+            let alt = idiomas.len() as f32 * lh + 12.0;
+            let caixa = Ret::new(r_idi.x, r_idi.y - alt - 6.0, r_idi.w, alt);
+            self.gfx.sombra(caixa, 12.0, Cor(0.0, 0.0, 0.0, 0.55), 18.0, 4.0);
+            self.gfx.arredondado(caixa, 12.0, theme::FUNDO);
+            self.gfx.contorno(caixa, 12.0, theme::BORDA_FORTE, 1.0);
+            self.est.so_da_janela(n_janela);
+            self.est.alvos.push(Alvo { r: janela, acao: Acao::MenuIdioma, focavel: false });
+            for (i, (tag, nome)) in idiomas.into_iter().enumerate() {
+                let r = Ret::new(caixa.x + 6.0, caixa.y + 6.0 + i as f32 * lh, caixa.w - 12.0, lh);
+                let (hover, atual) = (self.est.hover_em(&r), tag == crate::i18n::atual());
+                if hover || atual {
+                    self.gfx.arredondado(r, 8.0, if atual { theme::ROSA.a(0.2) } else { theme::REALCE });
+                }
+                if self.est.focado_em(&r) {
+                    theme::foco(&self.gfx, r, 8.0);
+                }
+                self.gfx.texto_meio(nome, Estilo::FortePequeno, Ret::new(r.x + 12.0, r.y, r.w - 40.0, r.h), Alinha::Esq, if hover || atual { theme::TEXTO } else { theme::TEXTO_DIM });
+                if atual {
+                    self.gfx.texto_meio(ic::OK, Estilo::IconeP, Ret::new(r.direita() - 26.0, r.y, 16.0, r.h), Alinha::Centro, theme::ROSA);
+                }
+                self.est.alvos.push(Alvo { r, acao: Acao::DefinirIdioma(tag), focavel: true });
+            }
+        }
+
+        // O aviso de que o port é gratuito, na primeira abertura: a tela de trás não responde.
+        if self.est.aviso_projeto {
+            let mut alvos = Vec::new();
+            projeto::sobreposto(&self.gfx, janela, &self.est, &mut alvos);
+            self.est.so_da_janela(n_janela);
+            self.est.alvos.extend(alvos);
+            // O primeiro botão do aviso é o de fechar: o Enter já vale nele.
+            if !self.est.alvos.get(self.est.foco).is_some_and(|a| a.focavel) {
+                self.est.foco = n_janela;
+            }
+        }
 
         // Aviso no canto inferior direito (acima da barra inferior), com fade na entrada e na saída.
         if let Some((ok, ref msg, quando)) = self.est.aviso {
@@ -1410,6 +1594,7 @@ impl App {
                 );
             }
             self.est.alvos.truncate(n_janela);
+            self.est.rolavel = None;
             if tar.cancelavel {
                 let rc = Ret::new(mr.direita() - 160.0, mr.baixo() - 56.0, 132.0, 36.0);
                 theme::botao(&self.gfx, rc, ic::CANCELAR, "Cancelar", EstiloBotao::Secundario, self.est.hover_em(&rc), false);
@@ -1435,6 +1620,9 @@ impl App {
 fn toggle_bool(cfg: &mut Launcher, chave: &str) {
     match chave {
         "stretch" => cfg.stretch = !cfg.stretch,
+        "correcoes" => cfg.correcoes = !cfg.correcoes,
+        "sombra_extra" => cfg.sombra_extra = !cfg.sombra_extra,
+        "mod_menu" => cfg.mod_menu = !cfg.mod_menu,
         "fg_hudless" => cfg.fg_hudless = !cfg.fg_hudless,
         "nvapi_cvv" => cfg.nvapi_cvv = !cfg.nvapi_cvv,
         "hdr" => cfg.hdr = !cfg.hdr,
@@ -1470,6 +1658,9 @@ fn fotografar(cfg: &Launcher, com_hw: bool, hw_prev: Option<&HardwareInfo>) -> F
     let dlss_dir = if engine_dir.join("dlss").is_dir() { engine_dir.join("dlss") } else { shared_dir.join("dlss") };
     let d3d12_dir = if engine_dir.join("D3D12").is_dir() { engine_dir.join("D3D12") } else { shared_dir.join("D3D12") };
     let fundos = listar_fundos(cfg);
+    let (dados, titulo) = (cfg.data_path(), crate::instalacao::titulo(&cfg.game_dir, &cfg.data_path()));
+    let backups = titulo.as_ref().map(|t| saves::backups(&dados, t)).unwrap_or_default();
+    let driver = hw.driver_version.clone();
     Foto {
         pasta_ok: pasta_st.ok(),
         pasta_msg: pasta_st.mensagem(),
@@ -1479,8 +1670,10 @@ fn fotografar(cfg: &Launcher, com_hw: bool, hw_prev: Option<&HardwareInfo>) -> F
         hw,
         dlss_msg: nvidia::check_dlss_any(&dlss_dir).map(str::to_owned),
         agility_msg: nvidia::check_d3d12(&d3d12_dir),
-        cache: setup::status_cache_shaders(&cfg.cache_path()),
+        cache: setup::status_cache_shaders(&cfg.cache_path(), &driver),
         saves_legados: saves::detectar_saves_legados(&cfg.data_path(), &cfg.game_dir),
+        partidas: titulo.map(|t| saves::partidas(&dados.join(t))).unwrap_or_default(),
+        backups: backups.into_iter().map(|(f, quando)| (f.origem.clone(), quando, f.ultima())).collect(),
         rodando: launch::game_running(),
         fundos,
         procurando_upd: false,
@@ -1495,7 +1688,8 @@ pub fn pasta_fundos() -> PathBuf {
     config::base_dir().join("fundos")
 }
 
-/// A imagem fixa escolhida pelo usuário ou as imagens da pasta de fundos.
+/// A imagem fixa escolhida pelo usuário; sem ela, as que vêm no launcher, as da pasta de fundos e a arte da cópia do
+/// jogo (`xbs_splash.png`), que é só lida de lá.
 fn listar_fundos(cfg: &Launcher) -> Vec<String> {
     if !cfg.capa.is_empty() && Path::new(&cfg.capa).is_file() {
         return vec![cfg.capa.clone()];
@@ -1512,13 +1706,17 @@ fn listar_fundos(cfg: &Launcher) -> Vec<String> {
         })
         .unwrap_or_default();
     v.sort();
+    v.splice(0..0, gfx::EMBUTIDAS.iter().map(|(nome, _)| (*nome).to_owned()));
+    let arte = Path::new(&cfg.game_dir).join("xbs_splash.png");
+    if !cfg.game_dir.is_empty() && arte.is_file() {
+        v.push(arte.to_string_lossy().into_owned());
+    }
     v
 }
 
 fn vigiar(s: Arc<Comum>) {
     std::thread::spawn(move || {
-        // SAFETY: inicializa COM na thread de background (WIC).
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        sistema::iniciar_thread();
         let mut last = Instant::now() - Duration::from_secs(10);
         let mut last_hw = Instant::now() - Duration::from_secs(60);
         loop {
@@ -1563,6 +1761,111 @@ fn fim_tarefa(s: &Arc<Comum>, ok: bool, msg: String) {
     *trava(&s.tarefa) = None;
     trava(&s.avisos).push((ok, msg));
     s.refresh_foto.store(true, Ordering::Relaxed);
+}
+
+/// Mede em segundo plano o que a página de correções mostra.
+fn examinar(s: Arc<Comum>) {
+    std::thread::spawn(move || {
+        sistema::iniciar_thread();
+        let vendor = trava(&s.foto).hw.vendor;
+        let cfg = trava(&s.cfg).clone();
+        *trava(&s.exame) = Some(telas::examinar(&cfg, vendor));
+    });
+}
+
+#[cfg(windows)]
+fn iniciar_correcao(s: Arc<Comum>, ligar: bool) {
+    use crate::correcao_win;
+    if trava(&s.tarefa).is_some() {
+        return;
+    }
+    let titulo = if ligar { "Fazendo a correção" } else { "Desfazendo a correção" };
+    set_tarefa(&s, titulo, "Confirme a permissão que o Windows vai pedir…", None, false);
+    std::thread::spawn(move || {
+        match if ligar { correcao_win::ligar() } else { correcao_win::desligar() } {
+            Ok(m) => fim_tarefa(&s, true, m),
+            Err(m) => fim_tarefa(&s, false, m),
+        }
+        examinar(s);
+    });
+}
+
+#[cfg(windows)]
+fn iniciar_radv(s: Arc<Comum>, cfg: Launcher, vendor: GpuVendor) {
+    if trava(&s.tarefa).is_some() {
+        return;
+    }
+    set_tarefa(&s, "Testando o driver RADV", "Escrevendo e lendo na memória da placa…", None, false);
+    std::thread::spawn(move || {
+        match crate::radv::testar_na_placa(&cfg.engine_dir_for(vendor)) {
+            Ok(t) => {
+                s.radv_aprovado.store(true, Ordering::Relaxed);
+                fim_tarefa(&s, true, format!("RADV ligado ({}). Prepare os shaders antes de jogar.", t.driver));
+            }
+            Err(e) => fim_tarefa(&s, false, format!("O RADV não passou no teste e continua desligado: {e}")),
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn iniciar_proton(s: Arc<Comum>) {
+    if trava(&s.tarefa).is_some() {
+        return;
+    }
+    s.cancelar.store(false, Ordering::Relaxed);
+    set_tarefa(&s, "Preparando o Proton", "Conferindo o que falta…", None, true);
+    std::thread::spawn(move || {
+        let r = crate::proton::instalar(
+            &mut |feito, total, texto| set_tarefa(&s, "Preparando o Proton", texto, (total > 0).then(|| feito as f32 / total as f32), true),
+            &s.cancelar,
+        );
+        match r {
+            Ok(m) => fim_tarefa(&s, true, m),
+            Err(m) => fim_tarefa(&s, false, m),
+        }
+        examinar(s);
+    });
+}
+
+fn iniciar_instalacao(s: Arc<Comum>, e: crate::instalador::Escolhas) {
+    if trava(&s.tarefa).is_some() {
+        return;
+    }
+    s.cancelar.store(false, Ordering::Relaxed);
+    set_tarefa(&s, "Instalando o Acontese", "conferindo o instalador…", None, true);
+    std::thread::spawn(move || {
+        sistema::iniciar_thread();
+        let r = crate::instalador::instalar(
+            &e,
+            &mut |feito, total, texto| set_tarefa(&s, "Instalando o Acontese", texto, (total > 0).then(|| feito as f32 / total as f32), true),
+            &s.cancelar,
+        );
+        match r {
+            Ok(avisos) => {
+                *trava(&s.instalado) = Some(avisos);
+                *trava(&s.tarefa) = None;
+            }
+            Err(m) => fim_tarefa(&s, false, m),
+        }
+    });
+}
+
+fn iniciar_mod(s: Arc<Comum>) {
+    if trava(&s.tarefa).is_some() {
+        return;
+    }
+    s.cancelar.store(false, Ordering::Relaxed);
+    set_tarefa(&s, "Instalando o mod menu", "baixando o mod menu…", None, true);
+    std::thread::spawn(move || {
+        sistema::iniciar_thread();
+        match crate::instalador::instalar_mod(&mut |_, _, _| {}, &s.cancelar) {
+            Ok(()) => {
+                *trava(&s.mod_mudou) = Some(true);
+                fim_tarefa(&s, true, "Mod menu instalado e ligado. No jogo, F4 ou RB + esquerda abre.".to_owned());
+            }
+            Err(e) => fim_tarefa(&s, false, format!("O mod menu não foi instalado: {e}")),
+        }
+    });
 }
 
 fn iniciar_corrigir_tudo(s: Arc<Comum>, cfg: Launcher, hw: HardwareInfo) {
@@ -1681,37 +1984,118 @@ fn iniciar_baixar_motor(s: Arc<Comum>, cfg: Launcher, vendor: GpuVendor) {
     });
 }
 
-fn iniciar_preload(s: Arc<Comum>, cfg: Launcher, vendor: GpuVendor) {
+fn iniciar_preload(s: Arc<Comum>, cfg: Launcher, hw: HardwareInfo) {
     if trava(&s.tarefa).is_some() {
         return;
     }
     s.cancelar.store(false, Ordering::Relaxed);
-    set_tarefa(&s, "Pré-carregando Shaders e Pipelines", "Iniciando LARP_PRELOAD=1…", None, true);
+    let mostrar = |s: &Arc<Comum>, n: usize| {
+        set_tarefa(s, "Preparando os shaders", &format!("O jogo abre, prepara os shaders e fecha sozinho. Prontos até agora: {n}"), None, true);
+    };
+    mostrar(&s, 0);
     std::thread::spawn(move || {
-        let s_cb = s.clone();
-        match setup::executar_preload(&cfg, vendor, &s.cancelar, &mut |txt, prog| {
-            let frac = prog.map(|(a, b)| a as f32 / b.max(1) as f32);
-            set_tarefa(&s_cb, "Pré-carregando Shaders e Pipelines", txt, frac, true);
-        }) {
-            Ok(()) => fim_tarefa(&s, true, "Shaders e pipelines pré-carregados com sucesso!".to_owned()),
+        match setup::executar_preload(&cfg, hw.vendor, &s.cancelar, &mut |n| mostrar(&s, n)) {
+            Ok(()) => {
+                setup::marcar_prontos(&cfg.cache_path(), &hw.driver_version);
+                fim_tarefa(&s, true, "Shaders prontos! Na primeira vez que o mundo carregar, o jogo ainda prepara o resto.".to_owned());
+            }
             Err(e) => fim_tarefa(&s, false, e),
         }
     });
 }
 
-fn iniciar_migrar_saves(s: Arc<Comum>, origem: PathBuf, cfg: Launcher) {
+/// Procura saves de outros ports nos discos; dá para cancelar, e o que já foi achado fica.
+fn iniciar_procurar_saves(s: Arc<Comum>, cfg: Launcher) {
     if trava(&s.tarefa).is_some() {
         return;
     }
-    let data_dir = cfg.data_path();
-    let Some(titulo) = crate::instalacao::titulo(&cfg.game_dir, &data_dir) else {
-        fim_tarefa(&s, false, "Não foi possível identificar o destino dos saves.".to_owned());
+    let dados = cfg.data_path();
+    let Some(titulo) = crate::instalacao::titulo(&cfg.game_dir, &dados) else {
+        fim_tarefa(&s, false, "Escolha a pasta do jogo antes de importar os saves.".to_owned());
         return;
     };
-    set_tarefa(&s, "Migrando Saves", "Fazendo backup e copiando saves…", Some(0.5), false);
+    s.cancelar.store(false, Ordering::Relaxed);
+    set_tarefa(&s, "Procurar saves", "Olhando as pastas dos ports e os discos deste computador. Leva até um minuto.", None, true);
     std::thread::spawn(move || {
-        match saves::migrar_para_larp(&origem, &data_dir, &titulo) {
-            Ok(msg) => fim_tarefa(&s, true, msg),
+        sistema::iniciar_thread();
+        // Os lugares prováveis vêm primeiro: o resto do tempo é para um disco grande.
+        let fontes = saves::procurar_no_computador(&titulo, &dados.join(&titulo), Duration::from_secs(25), &s.cancelar);
+        let mut achados: Vec<Achado> = Vec::new();
+        for f in fontes {
+            // Várias cópias da mesma partida contam como uma.
+            if let Some(ultima) = f.ultima().filter(|u| achados.iter().all(|a| a.ultima != *u)) {
+                achados.push(Achado { port: saves::port(&f.origem), ultima, origem: f.origem });
+            }
+        }
+        achados.sort_by_key(|a| std::cmp::Reverse(a.ultima.quando));
+        let (n, ok) = (achados.len(), !achados.is_empty());
+        *trava(&s.saves_achados) = Some(achados);
+        fim_tarefa(&s, ok, match n {
+            0 => "Nenhum save encontrado neste computador.".to_owned(),
+            1 => "Achei saves em 1 lugar.".to_owned(),
+            n => format!("Achei saves em {n} lugares."),
+        });
+    });
+}
+
+/// Traz os saves de `origem`. Pergunta antes quando já há saves aqui ou quando achou mais de um lugar.
+fn iniciar_importar_saves(s: Arc<Comum>, origem: Origem, cfg: Launcher) {
+    if trava(&s.tarefa).is_some() {
+        return;
+    }
+    let dados = cfg.data_path();
+    let Some(titulo) = crate::instalacao::titulo(&cfg.game_dir, &dados) else {
+        fim_tarefa(&s, false, "Escolha a pasta do jogo antes de importar os saves.".to_owned());
+        return;
+    };
+    set_tarefa(&s, "Importar saves", "Procurando os saves…", None, false);
+    std::thread::spawn(move || {
+        sistema::iniciar_thread();
+        let jogo_aberto = || {
+            let aberto = launch::game_running();
+            if aberto {
+                fim_tarefa(&s, false, "Feche o jogo antes de importar os saves.".to_owned());
+            }
+            aberto
+        };
+        if jogo_aberto() {
+            return;
+        }
+        let aqui = dados.join(&titulo);
+        // A pasta temporária do ZIP só pode sumir depois da cópia.
+        let (achadas, _temporaria) = match saves::preparar(&origem, &dados, &titulo) {
+            Ok(r) => r,
+            Err(e) => return fim_tarefa(&s, false, e),
+        };
+        let Some(fonte) = achadas.first() else {
+            fim_tarefa(&s, false, match origem {
+                Origem::Pasta(_) => format!("Não achei saves do jogo nessa pasta. Escolha a pasta da outra instalação ou a pasta {titulo}, dentro dos dados dela."),
+                Origem::Zip(_) => "Não achei saves do jogo nesse arquivo.".to_owned(),
+                Origem::Pronto(_) => "Esse save não veio nesta instalação. Instale de novo para tê-lo aqui.".to_owned(),
+            });
+            return;
+        };
+        let (onde, ja_tem) = (saves::legivel(&fonte.origem), saves::tem_saves(&aqui));
+        if ja_tem || achadas.len() > 1 {
+            let achei = match (achadas.len(), &origem) {
+                (_, Origem::Pronto(i)) => format!("Vai entrar o save \"{}\".", saves::PRONTOS[*i].1),
+                (1, _) => format!("Achei saves em {onde}."),
+                (n, _) => format!("Há saves em {n} lugares nessa pasta. Os mais novos estão em {onde}."),
+            };
+            let troca = if ja_tem { "Os que você tem aqui vão para uma pasta de backup, e esses entram no lugar. Importar?" } else { "Importar?" };
+            if !sistema::confirmar(&format!("{}\n\n{}", crate::i18n::tr(&achei), crate::i18n::tr(troca))) {
+                *trava(&s.tarefa) = None;
+                return;
+            }
+            // A pergunta pode ter ficado aberta muito tempo.
+            if jogo_aberto() {
+                return;
+            }
+        }
+        set_tarefa(&s, "Importar saves", "Copiando os saves…", None, false);
+        match saves::importar(fonte, &dados, &titulo) {
+            Ok((n, None)) => fim_tarefa(&s, true, format!("Saves importados: {n} arquivos.")),
+            Ok((n, Some(b))) => fim_tarefa(&s, true, format!("Saves importados: {n} arquivos. Os que estavam aqui ficaram em {}", saves::legivel(&b))),
             Err(e) => fim_tarefa(&s, false, e),
         }
     });
@@ -1788,46 +2172,4 @@ fn iniciar_instalar_arquivo(s: Arc<Comum>, cfg: Launcher, zip: PathBuf, vendor: 
             Err(e) => fim_tarefa(&s, false, format!("Pacote local: {e}")),
         }
     });
-}
-
-fn abrir_externo(alvo: &str) {
-    use windows_sys::Win32::UI::Shell::ShellExecuteW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let op: Vec<u16> = "open\0".encode_utf16().collect();
-    let file: Vec<u16> = alvo.encode_utf16().chain(Some(0)).collect();
-    // SAFETY: strings NUL-terminated válidas durante ShellExecuteW.
-    unsafe {
-        ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
-    }
-}
-
-fn copiar_clipboard(hwnd: HWND, text: &str) -> bool {
-    use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-    use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-    const CF_UNICODETEXT: u32 = 13;
-
-    let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-    let bytes = wide.len() * 2;
-    // SAFETY: alocação Win32 padrão para CF_UNICODETEXT em área de transferência.
-    unsafe {
-        if OpenClipboard(hwnd.0) == 0 {
-            return false;
-        }
-        let _ = EmptyClipboard();
-        let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-        if hmem.is_null() {
-            let _ = CloseClipboard();
-            return false;
-        }
-        let ptr = GlobalLock(hmem) as *mut u16;
-        if ptr.is_null() {
-            let _ = CloseClipboard();
-            return false;
-        }
-        std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
-        let _ = GlobalUnlock(hmem);
-        let ok = !SetClipboardData(CF_UNICODETEXT, hmem).is_null();
-        let _ = CloseClipboard();
-        ok
-    }
 }

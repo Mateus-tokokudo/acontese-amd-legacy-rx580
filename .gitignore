@@ -3,6 +3,7 @@
 !/engine/patches/
 /third_party/*
 !/third_party/vkd3d-proton/
+!/third_party/mesa-radv-windows/
 
 **/target/
 **/.engineering/
@@ -36,10 +37,14 @@
 *.jpg
 *.jpeg
 *.ico
+!/launcher/assets/fundos/*.jpg
+!/launcher/icone/icone.png
+!/launcher/icone/icone.ico
 /fundos/
 motor_confiavel.txt
 AconteseNvidia.toml
 AconteseAMDLegacy.toml
+AconteseAMDLegacy-linux.toml
 rx580_env.txt
 options.ini
 controls.ini

@@ -9,7 +9,13 @@ use crate::profiles::Perfil;
 
 use super::gfx::{Alinha, Cor, Enquadra, Estilo, Gfx, Ret};
 use super::theme::{self, EstiloBotao, NivelSaude, ic};
-use super::{Acao, Alvo, Campo, Estado, Pagina, opcoes};
+use super::{Acao, Alvo, Campo, Estado, Pagina, opcoes, projeto};
+
+#[path = "pagina_saves.rs"]
+mod pagina_saves;
+#[path = "correcoes.rs"]
+mod correcoes;
+pub use correcoes::{Exame, examinar};
 
 /// Onde começa o título das telas (abaixo dos botões da janela).
 const TOPO_PAGINA: f32 = 52.0;
@@ -28,16 +34,25 @@ pub fn desenhar(gfx: &Gfx, janela: Ret, area: Ret, est: &mut Estado, alvos: &mut
     let (titulo, descricao, subs): (&str, &str, &[&str]) = match est.pagina {
         Pagina::Graficos => (
             "PERFIS E GRÁFICOS",
-            "Perfis prontos, imagem, upscaling, qualidade do jogo e geração de quadros.",
+            "Os 4 modos, imagem, upscaling, qualidade do jogo e geração de quadros.",
             &["Essenciais", "Upscaling e Frame Gen", "Imagem e HUD", "Qualidade (Jogo)", "Avançado"],
         ),
         Pagina::Controles => ("CONTROLES", "Teclado e mouse, controle e DualSense.", &["Geral", "Teclado e mouse", "DualSense"]),
 
+        Pagina::Saves => ("SAVES", "As suas partidas: traga as de outro port, use um save pronto ou volte para um backup.", &[]),
         Pagina::Telemetria => ("DESEMPENHO", "FPS, memória e avisos da partida, em tempo real.", &[]),
+        #[cfg(windows)]
+        Pagina::Correcoes => (
+            "CORREÇÕES",
+            "Ajustes opcionais para a RX 580 no Windows. Nada muda sem você aceitar.",
+            &["Memória da placa (8 GB)", "Driver RADV (experimental)"],
+        ),
+        #[cfg(not(windows))]
+        Pagina::Correcoes => ("COMPATIBILIDADE", "O que o jogo precisa para rodar neste Linux.", &[]),
         Pagina::Sistema => (
             "CONFIGURAÇÕES",
             "Pastas, atualizações, aparência, opções avançadas, novidades e créditos.",
-            &["Pastas", "Atualizações", "Aparência", "Avançado", "Changelog", "Sobre"],
+            &["Pastas", "Atualizações", "Aparência", "Mods e avançado", "Changelog", "Sobre"],
         ),
         Pagina::Inicio => ("", "", &[]),
     };
@@ -66,17 +81,16 @@ pub fn desenhar(gfx: &Gfx, janela: Ret, area: Ret, est: &mut Estado, alvos: &mut
             Pagina::Graficos => graficos(&mut l),
             Pagina::Controles => controles(&mut l),
 
+            Pagina::Saves => pagina_saves::pagina(&mut l),
             Pagina::Telemetria => desempenho(&mut l),
+            Pagina::Correcoes => correcoes::pagina(&mut l),
             Pagina::Sistema => configuracoes(&mut l),
             Pagina::Inicio => {}
         }
         l.y
     };
     gfx.soltar();
-    // O que rolou para fora da área visível não recebe clique.
-    let mut conteudo = alvos.split_off(n0);
-    conteudo.retain(|a| a.r.baixo() > visivel.y && a.r.y < visivel.baixo());
-    alvos.extend(conteudo);
+    est.rolavel = Some((n0..alvos.len(), visivel));
 
     let altura = fim - y0 + 24.0;
     est.scroll_max = (altura - visivel.h).max(0.0);
@@ -200,6 +214,12 @@ impl L<'_> {
         botao(self.gfx, self.est, self.alvos, br, icone, rotulo, estilo, acao, desab);
     }
 
+    /// Um texto pequeno embaixo das seções.
+    fn nota(&mut self, texto: &str) {
+        let h = self.gfx.altura_paragrafo(texto, Estilo::Pequeno, self.w - 8.0);
+        self.gfx.paragrafo(texto, Estilo::Pequeno, Ret::new(self.x + 4.0, self.y, self.w - 8.0, h + 2.0), theme::TEXTO_SUAVE);
+        self.y += h + 12.0;
+    }
 }
 
 /// Desenha um botão, registra o clique e mostra o foco do teclado.
@@ -214,8 +234,9 @@ fn botao(gfx: &Gfx, est: &Estado, alvos: &mut Vec<Alvo>, r: Ret, icone: &str, te
     }
 }
 
-fn virgula(v: f64, casas: usize) -> String {
-    format!("{v:.casas$}").replace('.', ",")
+pub(super) fn virgula(v: f64, casas: usize) -> String {
+    let n = format!("{v:.casas$}");
+    if matches!(crate::i18n::atual(), "en" | "ar") { n } else { n.replace('.', ",") }
 }
 
 // -------------------------------------------------------------------------------------------------------------
@@ -235,54 +256,23 @@ const LARGURA_DUAS_COLUNAS: f32 = 820.0;
 /// A altura mínima da grade em duas colunas (abaixo disso a tela rola).
 const GRADE_MIN: f32 = 420.0;
 
-/// Os 4 perfis da tela inicial, nesta ordem.
-// acontese-amdlegacy: os perfis RX 580 Qualidade (1080p) e Desempenho (720p) ocupam os dois primeiros cartões.
-const PERFIS_INICIO: [Perfil; 4] = [Perfil::Rx580Qualidade, Perfil::Rx580Desempenho, Perfil::Vram8, Perfil::Vram12];
-
-/// A identidade visual de um perfil: nome, ícone, cor e a pílula de memória de vídeo (a curta vale nos cartões
-/// estreitos; a da Qualidade brilha).
+/// A identidade visual de um modo: ícone, cor e a pílula (a curta vale nos cartões estreitos; a do recomendado brilha).
 struct VisualPerfil {
-    nome: &'static str,
     icone: &'static str,
     cor: Cor,
     pilula: &'static str,
     curta: &'static str,
-    halo: bool,
     degrade: &'static str,
 }
 
 fn visual_perfil(p: Perfil) -> VisualPerfil {
     match p {
-        Perfil::Rx580Desempenho => VisualPerfil { nome: "Desempenho", icone: ic::RAIO, cor: theme::VERDE, pilula: "720p", curta: "720p", halo: false, degrade: "perfil_rx580_o3" },
-        Perfil::Rx580Qualidade => VisualPerfil { nome: "Qualidade", icone: ic::ESCUDO, cor: theme::LARANJA, pilula: "1080p Balanced", curta: "1080p", halo: true, degrade: "perfil_rx580_o2" },
-        Perfil::Vram8 => VisualPerfil { nome: "Leve", icone: ic::FOLHA, cor: theme::AZUL, pilula: "8 GB VRAM", curta: "8 GB", halo: false, degrade: "perfil_leve" },
-        Perfil::Vram12 => VisualPerfil {
-            nome: "Equilibrado",
-            icone: ic::VELOCIMETRO,
-            cor: theme::ROXO,
-            pilula: "12 GB VRAM",
-            curta: "12 GB",
-            halo: false,
-            degrade: "perfil_equilibrado",
-        },
-        Perfil::Vram16 => VisualPerfil {
-            nome: "Qualidade",
-            icone: ic::ESTRELA_CHEIA,
-            cor: theme::ROSA,
-            pilula: "16 GB+ VRAM",
-            curta: "16 GB+",
-            halo: true,
-            degrade: "perfil_qualidade",
-        },
-        Perfil::MaxFps | Perfil::Custom => VisualPerfil {
-            nome: "Máximo FPS",
-            icone: ic::RAIO,
-            cor: theme::VERDE,
-            pilula: "Sem Frame Gen",
-            curta: "Sem FG",
-            halo: false,
-            degrade: "perfil_max_fps",
-        },
+        Perfil::Desempenho => VisualPerfil { icone: ic::RAIO, cor: theme::VERDE, pilula: "Mais FPS", curta: "FPS", degrade: "modo_desempenho" },
+        Perfil::Balanceado | Perfil::Custom => {
+            VisualPerfil { icone: ic::VELOCIMETRO, cor: theme::LARANJA, pilula: "Recomendado", curta: "Ideal", degrade: "modo_balanceado" }
+        }
+        Perfil::Qualidade => VisualPerfil { icone: ic::ESTRELA_CHEIA, cor: theme::ROSA, pilula: "Mais nítido", curta: "Nítido", degrade: "modo_qualidade" },
+        Perfil::Ultra => VisualPerfil { icone: ic::AVISO, cor: theme::AMARELO, pilula: "Não recomendado", curta: "Não indicado", degrade: "modo_ultra" },
     }
 }
 
@@ -296,7 +286,11 @@ fn situacao(est: &Estado) -> (NivelSaude, &'static str, &'static str) {
         return (NivelSaude::Erro, "Escolha a pasta do jogo", "Selecione a pasta da instalação do jogo para começar.");
     }
     if !f.motor_ok {
-        return (NivelSaude::Erro, "Falta o motor do jogo", "Baixe o motor assinado com um clique e pronto.");
+        return (NivelSaude::Erro, "Falta o motor do jogo", "Rode o instalador de novo, ou aponte o larp.exe.");
+    }
+    #[cfg(not(windows))]
+    if est.exame.as_ref().is_some_and(|e| e.proton != crate::proton::Estado::Pronto) {
+        return (NivelSaude::Aviso, "Falta preparar o Proton", "Clique em Jogar: o launcher baixa e prepara tudo na primeira vez.");
     }
     if f.hw.vendor == GpuVendor::Nvidia && !matches!(f.hw.shader_heap, ShaderHeapStatus::Configurado(_)) {
         return (NivelSaude::Aviso, "Falta ajustar a placa de vídeo", "Use Corrigir tudo no Status do jogo: o Windows pede permissão uma vez.");
@@ -326,10 +320,7 @@ fn inicio(gfx: &Gfx, janela: Ret, area: Ret, est: &mut Estado, alvos: &mut Vec<A
         grade(gfx, janela, x, w, y, livre, est, alvos)
     };
     gfx.soltar();
-    // O que rolou para fora da área visível não recebe clique.
-    let mut conteudo = alvos.split_off(n0);
-    conteudo.retain(|a| a.r.baixo() > visivel.y && a.r.y < visivel.baixo());
-    alvos.extend(conteudo);
+    est.rolavel = Some((n0..alvos.len(), visivel));
 
     est.scroll_max = (fim + rolagem + 12.0 - visivel.baixo()).max(0.0);
     est.scroll = est.scroll.min(est.scroll_max);
@@ -458,8 +449,7 @@ fn grade(gfx: &Gfx, janela: Ret, x: f32, w: f32, y: f32, livre: f32, est: &Estad
     }
 }
 
-/// O painel "Perfil de desempenho": os 4 cartões, a pílula "Personalizado" no cabeçalho e a descrição do perfil
-/// ativo. `vidro`: o fundo desfocado atrás (sobre a arte nítida do Início). `atalho`: a pílula leva à aba Gráficos.
+/// O painel "Modo de gráfico": os 4 cartões, a pílula "Personalizado" no cabeçalho e a descrição do modo ativo. `vidro`: o fundo desfocado atrás (sobre a arte nítida do Início). `atalho`: a pílula leva à aba Gráficos.
 #[allow(clippy::too_many_arguments)]
 fn painel_perfil(gfx: &Gfx, janela: Ret, c: Ret, est: &Estado, alvos: &mut Vec<Alvo>, vidro: bool, atalho: bool) {
     if vidro {
@@ -467,8 +457,8 @@ fn painel_perfil(gfx: &Gfx, janela: Ret, c: Ret, est: &Estado, alvos: &mut Vec<A
     } else {
         theme::painel(gfx, c, 16.0);
     }
-    theme::titulo_secao(gfx, c.x + 18.0, c.y + 16.0, c.w - 36.0, ic::VELOCIDADE, "Perfil de desempenho");
-    let ativo = PERFIS_INICIO.into_iter().find(|p| p.id() == est.cfg.perfil);
+    theme::titulo_secao(gfx, c.x + 18.0, c.y + 16.0, c.w - 36.0, ic::VELOCIDADE, "Modo de gráfico");
+    let ativo = Perfil::MODOS.into_iter().find(|p| p.id() == est.cfg.perfil);
     let personalizado = ativo.is_none();
     if personalizado || atalho {
         let texto = if personalizado { "Personalizado" } else { "Personalizar" };
@@ -503,19 +493,15 @@ fn painel_perfil(gfx: &Gfx, janela: Ret, c: Ret, est: &Estado, alvos: &mut Vec<A
     gfx.soltar();
 }
 
-/// Os 4 cartões de perfil lado a lado em `r`, cada um com a sua cor e ícone, o selo ✓ no ativo e "IDEAL" no
-/// recomendado para esta máquina.
+/// Os 4 cartões de modo lado a lado em `r`, cada um com a sua cor, ícone e pílula, e o selo ✓ no ativo.
 fn cartoes_perfil(gfx: &Gfx, est: &Estado, alvos: &mut Vec<Alvo>, r: Ret) {
     let vao = 10.0;
     let cw = (r.w - vao * 3.0) / 4.0;
-    let rec = est.foto.hw.perfil_recomendado();
-    for (i, p) in PERFIS_INICIO.into_iter().enumerate() {
+    for (i, p) in Perfil::MODOS.into_iter().enumerate() {
         let c = Ret::new(r.x + i as f32 * (cw + vao), r.y, cw, r.h);
         let v = visual_perfil(p);
-        // Acontese AMD Legacy: perfis travados aparecem apagados, sem clique, com a pílula "Travado".
-        let travado = !p.liberado();
         let ativo = est.cfg.perfil == p.id();
-        let hover = !travado && est.hover_em(&c);
+        let hover = est.hover_em(&c);
         if ativo {
             gfx.sombra(c, 14.0, v.cor.a(0.4), 10.0, 2.0);
             gfx.degrade(v.degrade, &[(0.0, v.cor.a(0.32)), (1.0, theme::FUNDO.a(0.4))], c, 14.0, (c.x, c.y), (c.x, c.baixo()));
@@ -533,24 +519,18 @@ fn cartoes_perfil(gfx: &Gfx, est: &Estado, alvos: &mut Vec<Alvo>, r: Ret) {
         gfx.arredondado(ir, 10.0, v.cor.a(if ativo { 0.34 } else { 0.18 }));
         gfx.contorno(ir, 10.0, v.cor.a(0.55), 1.0);
         gfx.texto_meio(v.icone, Estilo::Icone, ir, Alinha::Centro, theme::clarear(v.cor, 0.3));
-        // O selo do ativo (✓ rosa) ou a indicação do ideal para esta máquina.
+        // O selo do ativo (✓ rosa).
         if ativo {
             let (bx, by) = (c.direita() - 15.0, c.y + 15.0);
             gfx.brilho("perfil_selo", theme::ROSA, bx, by, 17.0, 0.55);
             gfx.circulo(bx, by, 9.5, theme::ROSA);
             gfx.texto_meio(ic::OK, Estilo::IconeP, Ret::new(bx - 10.0, by - 10.0, 20.0, 20.0), Alinha::Centro, theme::ESCURO);
-        } else if p.id() == rec {
-            gfx.texto("IDEAL", Estilo::Mini, Ret::new(ir.direita() + 4.0, c.y + 14.0, c.direita() - 10.0 - ir.direita() - 4.0, 14.0), Alinha::Dir, theme::LARANJA);
         }
-        let estilo = if cw >= 110.0 { Estilo::Forte } else { Estilo::FortePequeno };
+        let estilo = if gfx.medir(p.titulo(), Estilo::Forte).0 <= c.w - 20.0 { Estilo::Forte } else { Estilo::FortePequeno };
         let cor_nome = if ativo || hover { theme::TEXTO } else { theme::TEXTO_DIM };
-        gfx.texto(v.nome, estilo, Ret::new(c.x + 12.0, c.y + 54.0, c.w - 18.0, 20.0), Alinha::Esq, cor_nome);
-        let pilula = if travado { "Travado" } else if gfx.medir(v.pilula, Estilo::Mini).0 + 16.0 <= c.w - 20.0 { v.pilula } else { v.curta };
-        theme::pilula_cor(gfx, c.x + 12.0, c.y + 78.0, Alinha::Esq, pilula, if travado { theme::TEXTO_DIM } else { v.cor }, v.halo);
-        if travado {
-            gfx.arredondado(c, 14.0, theme::FUNDO.a(0.55));
-            continue;
-        }
+        gfx.texto(p.titulo(), estilo, Ret::new(c.x + 12.0, c.y + 54.0, c.w - 18.0, 20.0), Alinha::Esq, cor_nome);
+        let pilula = if gfx.medir(v.pilula, Estilo::Mini).0 + 16.0 <= c.w - 20.0 { v.pilula } else { v.curta };
+        theme::pilula_cor(gfx, c.x + 12.0, c.y + 78.0, Alinha::Esq, pilula, v.cor, p == Perfil::Balanceado);
         alvos.push(Alvo { r: c, acao: Acao::AplicarPerfil(p), focavel: true });
     }
 }
@@ -567,7 +547,7 @@ fn cartao_status(gfx: &Gfx, janela: Ret, c: Ret, est: &Estado, alvos: &mut Vec<A
     let (f, cfg) = (&est.foto, &est.cfg);
     let nvidia = f.hw.vendor == GpuVendor::Nvidia;
     let heap_ok = !nvidia || matches!(f.hw.shader_heap, ShaderHeapStatus::Configurado(_));
-    let shaders_ok = f.cache.shaders_count > 100 || f.cache.pipelines_count > 0;
+    let shaders_ok = f.cache.prontos;
     let dlss_ok = f.dlss_msg.is_ok();
     let neutro = theme::TEXTO_SUAVE;
     let (ok, aviso, erro) = (theme::VERDE, theme::AMARELO, theme::VERMELHO);
@@ -590,7 +570,7 @@ fn cartao_status(gfx: &Gfx, janela: Ret, c: Ret, est: &Estado, alvos: &mut Vec<A
     let mut itens: [(Cor, &str, &str, String); 6] = [
         if f.pasta_ok { (ok, ic::OK, "Jogo encontrado", String::new()) } else { (erro, ic::ERRO, "Jogo não encontrado", String::new()) },
         if f.motor_ok {
-            (ok, ic::OK, if f.motor_amd { "Motor AMD (WIP)" } else { "Motor LARP ativo" }, String::new())
+            (ok, ic::OK, if f.motor_amd { "Motor AMD" } else { "Motor LARP ativo" }, String::new())
         } else {
             (erro, ic::ERRO, "Motor LARP ausente", String::new())
         },
@@ -614,15 +594,23 @@ fn cartao_status(gfx: &Gfx, janela: Ret, c: Ret, est: &Estado, alvos: &mut Vec<A
     }
 
     // Uma ação só: a que resolve o primeiro problema.
+    #[cfg(not(windows))]
+    let falta_proton = est.exame.as_ref().is_some_and(|e| e.proton != crate::proton::Estado::Pronto);
+    #[cfg(windows)]
+    let falta_proton = false;
     let componentes_ok = f.motor_ok && heap_ok && dlss_req_ok && (!f.hw.is_windows_10() || f.agility_msg.is_ok());
     let acao = if !f.pasta_ok {
         Some((ic::PASTA, "Escolher pasta", EstiloBotao::Principal, Acao::EscolherJogo, false))
+    } else if falta_proton {
+        Some((ic::BAIXAR, "Preparar o Proton", EstiloBotao::Principal, Acao::Aba(Pagina::Correcoes), est.ocupado()))
+    } else if !f.motor_ok && !crate::atualizar::configurada() {
+        Some((ic::PASTA, "Escolher o motor", EstiloBotao::Principal, Acao::EscolherMotor, false))
     } else if !componentes_ok {
         Some((ic::ESCUDO, "Corrigir tudo", EstiloBotao::Principal, Acao::CorrigirTudo, est.ocupado()))
     } else if !f.saves_legados.is_empty() {
-        Some((ic::SALVAR, "Migrar saves da v1.0", EstiloBotao::Aviso, Acao::MigrarSaves(0), est.ocupado()))
+        Some((ic::SALVAR, "Migrar os saves", EstiloBotao::Aviso, Acao::MigrarSaves(0), est.ocupado()))
     } else if !shaders_ok {
-        Some((ic::BAIXAR, "Preparar shaders (~6 min)", EstiloBotao::Destaque, Acao::PreloadShaders, est.ocupado()))
+        Some((ic::BAIXAR, "Preparar shaders", EstiloBotao::Destaque, Acao::PreloadShaders, est.ocupado()))
     } else {
         None
     };
@@ -889,7 +877,7 @@ pub fn barra_inferior(gfx: &Gfx, janela: Ret, r: Ret, est: &Estado, alvos: &mut 
 // Gráficos e Controles
 // -------------------------------------------------------------------------------------------------------------
 
-/// O painel de perfis no alto de Perfis e Gráficos (o mesmo do Início, num painel comum e sem o atalho).
+/// O painel dos modos no alto de Perfis e Gráficos (o mesmo do Início, num painel comum e sem o atalho).
 fn perfis(l: &mut L) {
     let r = Ret::new(l.x, l.y, l.w, PERFIL_H);
     painel_perfil(l.gfx, r, r, l.est, l.alvos, false, false);
@@ -901,6 +889,12 @@ fn graficos(l: &mut L) {
         0 => {
             let stretch = l.est.cfg.stretch;
             perfis(l);
+            let (correcoes, sombra) = (l.est.cfg.correcoes, l.est.cfg.sombra_extra);
+            l.secao(ic::ESTRELA, "Correções de imagem", 3);
+            l.linha("Água", "Tira as pontas verdes e acerta a luz da água. Vale em todos os modos", Some(("SEMPRE LIGADA", theme::VERDE)), 0.0);
+            l.tog("Pintura, cômodos e árvores", "Carros sem manchas no reflexo, luz certa dentro das casas e palmeiras nítidas de longe", "correcoes", correcoes, None);
+            l.tog("Sombras de longe", "Uma 2ª área de sombra, com sombra em árvores distantes. Custa de 1 a 2 FPS", "sombra_extra", sombra, Some(("OPCIONAL", theme::AMARELO)));
+            l.fim_secao();
             l.secao(ic::MONITOR, "Tela", 6);
             l.seg("Console de referência", "Series S é mais leve; Series X tem qualidade completa e Ray Tracing", "console", None);
             l.sel("Resolução", "Resolução de saída do jogo (inclui ultrawide 21:9)", "resolution", None);
@@ -924,18 +918,24 @@ fn graficos(l: &mut L) {
             l.sel("Nitidez", "Realce aplicado depois do upscaling", "upscaler_sharpening", None);
             l.seg("Anti-aliasing temporal (TAA)", "Suavização temporal nativa do título (0 = desligado)", "taa", None);
             l.fim_secao();
-            l.secao(ic::RAIO, "Geração de quadros", 5);
-            l.seg("Frame Generation", "Multiplica os quadros exibidos; precisa de DLSS, FSR ou DittoSR", "frame_generation", Some(("NVIDIA", theme::LARANJA)));
+            // Reflex, MFG, Streamline e o acesso pela NVAPI só existem em placas NVIDIA.
+            let nvidia = l.est.foto.hw.vendor == GpuVendor::Nvidia;
+            l.secao(ic::RAIO, "Geração de quadros", if nvidia { 5 } else { 3 });
+            l.seg("Frame Generation", "Multiplica os quadros exibidos; precisa de DLSS, FSR ou DittoSR", "frame_generation", None);
             l.seg("Gerador de quadros", "MVFG chega a 4x em qualquer placa", "frame_generator", None);
-            l.seg("NVIDIA Reflex", "Diminui o atraso entre o comando e a tela", "reflex", None);
+            if nvidia {
+                l.seg("NVIDIA Reflex", "Diminui o atraso entre o comando e a tela", "reflex", None);
+            }
             l.tog("Esconder a interface do Frame Gen", "Deixa o HUD mais nítido com a geração de quadros", "fg_hudless", hud, None);
-            l.tog("MFG Unlocker (RTX 30)", "Frame Gen em placas RTX 30 (carrega o winmm.dll da pasta mfg\\)", "mfg_unlocker", mfg, Some(("OPCIONAL", theme::AMARELO)));
+            if nvidia {
+                l.tog("MFG Unlocker (RTX 30)", "Frame Gen em placas RTX 30 (carrega o winmm.dll da pasta mfg\\)", "mfg_unlocker", mfg, Some(("OPCIONAL", theme::AMARELO)));
+            }
             l.fim_secao();
         }
         2 => {
             let (hdr, perf, adv) = (l.est.cfg.hdr, l.est.cfg.perf_overlay, l.est.cfg.advisor);
             l.secao(ic::BRILHO, "Cor e brilho", if hdr { 5 } else { 3 });
-            l.tog("HDR10", "Precisa do HDR ligado nas configurações do Windows", "hdr", hdr, None);
+            l.tog("HDR10", "Precisa do HDR ligado nas configurações de tela do sistema", "hdr", hdr, None);
             if hdr {
                 l.sel("Papel branco SDR (HDR)", "Brilho da interface e elementos SDR no modo HDR", "hdr_paper_white", None);
                 l.sel("Brilho máximo (nits HDR)", "Pico máximo de luminância informado em HDR10", "hdr_max_nits", None);
@@ -1001,10 +1001,15 @@ fn graficos(l: &mut L) {
             } else {
                 l.est.cfg.neural_plugin_path.clone()
             };
-            l.secao(ic::ENGRENAGEM, "Avançado", 5);
-            l.seg("Backend do DLSS-G", "NGX é o nativo do LARP; Streamline usa os proxies da NVIDIA", "fg_backend", None);
+            let nvidia = l.est.foto.hw.vendor == GpuVendor::Nvidia;
+            l.secao(ic::ENGRENAGEM, "Avançado", if nvidia { 5 } else { 3 });
+            if nvidia {
+                l.seg("Backend do DLSS-G", "NGX é o nativo do LARP; Streamline usa os proxies da NVIDIA", "fg_backend", None);
+            }
             l.sel("Espera de pipeline por quadro", "Evita travadas longas enquanto shaders novos compilam (LARP_PIPELINE_WAIT_MS)", "pipeline_wait_ms", None);
-            l.tog("Memória de vídeo visível à CPU", "NVIDIA com ReBAR quando o GPU_UPLOAD não está ativo, ex.: Windows 10 (LARP_CVV)", "nvapi_cvv", cvv, None);
+            if nvidia {
+                l.tog("Memória de vídeo visível à CPU", "NVIDIA com ReBAR quando o GPU_UPLOAD não está ativo, ex.: Windows 10 (LARP_CVV)", "nvapi_cvv", cvv, None);
+            }
             l.acao("Plugin neural externo", &neural, ic::PASTA, "Escolher…", EstiloBotao::Secundario, Acao::EscolherPluginNeural, false);
             l.tog("Desativar watchdog de 30s", "Evita queda em travadas longas ao carregar mundo/shaders (LARP_TITLE_WATCHDOG=0)", "disable_watchdog", wd, None);
             l.fim_secao();
@@ -1039,7 +1044,7 @@ fn controles(l: &mut L) {
             l.fim_secao();
             l.secao(ic::TECLADO, "Teclado", 3);
             l.tog("Dirigir pelo teclado", "W/S acelera e freia, Shift/Ctrl inclinam, o mouse faz LB/RB", "keyboard_driving", dirigir, None);
-            l.acao("Editar as teclas", "Abre o controls.ini no Bloco de Notas", ic::ARQUIVO, "Editar", EstiloBotao::Destaque, Acao::AbrirControlsIni, false);
+            l.acao("Editar as teclas", "Abre o controls.ini no editor de texto", ic::ARQUIVO, "Editar", EstiloBotao::Destaque, Acao::AbrirControlsIni, false);
             l.acao("Restaurar o controls.ini", "Cria o arquivo de teclas de novo com a sensibilidade atual", ic::ATUALIZAR, "Restaurar", EstiloBotao::Secundario, Acao::CriarControlsIni, false);
             l.fim_secao();
 
@@ -1240,8 +1245,12 @@ fn configuracoes(l: &mut L) {
                 l.acao("Instalar de um arquivo", "Pacote Windows x64 com a assinatura .sig ao lado", ic::PACOTE, "Escolher .zip…", EstiloBotao::Secundario, Acao::InstalarDeArquivo, ocupado);
             }
             l.fim_secao();
-            l.secao(ic::ABRIR, "Atalhos", 3);
+            l.secao(ic::ABRIR, "Atalhos", if cfg!(windows) { 3 } else { 2 });
+            #[cfg(windows)]
             l.acao("Atalhos do Windows", "Na Área de Trabalho e no Menu Iniciar", ic::ABRIR, "Criar atalhos", EstiloBotao::Secundario, Acao::CriarAtalhos, false);
+            #[cfg(not(windows))]
+            l.acao("Atalho no menu", "Põe o launcher no menu de aplicativos do sistema", ic::ABRIR, "Criar atalho", EstiloBotao::Secundario, Acao::CriarAtalhos, false);
+            #[cfg(windows)]
             l.acao(
                 "Executável de início direto",
                 "Um .exe que abre o jogo direto, com as configurações atuais do lançador",
@@ -1266,7 +1275,7 @@ fn configuracoes(l: &mut L) {
             let atual = l.gfx.fundo_atual().map(|p| std::path::Path::new(p).file_name().map_or_else(|| p.to_owned(), |n| n.to_string_lossy().into_owned()));
             let qtd = l.gfx.qtd_fundos();
             let desc_atual = match atual {
-                Some(n) if qtd > 1 => format!("{n} · {qtd} imagens no rodízio (troca a cada 30 s)"),
+                Some(n) if qtd > 1 => format!("{} · {qtd} imagens no rodízio (troca a cada 30 s)", crate::i18n::tr(&n)),
                 Some(n) => n,
                 None => "Pôr do sol desenhado pelo launcher (nenhuma imagem encontrada)".to_owned(),
             };
@@ -1303,7 +1312,26 @@ fn configuracoes(l: &mut L) {
         4 => changelog_tela(l),
         5 => sobre(l),
         _ => {
-            let avancado = cfg.modo_avancado;
+            let mods = crate::launch::tem_mods(&foto.motor_atual);
+            // No Windows, o menu só apareceu com o jogo em janela; a causa ainda não foi achada.
+            let desc = if cfg!(windows) {
+                "Liga o INDIANO MOD e os outros da pasta mods. F4 ou RB + esquerda abre o menu, só com o jogo em janela (Alt+Enter)"
+            } else {
+                "Liga o INDIANO MOD e o que mais estiver na pasta mods. No jogo, F4 ou RB + esquerda abre o menu"
+            };
+            let (tirar, ocupado) = (crate::instalador::mod_instalado(), l.est.ocupado());
+            let desinstala = crate::instalador::da_para_desinstalar();
+            let (menu, avancado) = (cfg.mod_menu, cfg.modo_avancado);
+            l.secao(ic::CONTROLE, "Mods", if tirar { 2 } else { 1 });
+            if mods {
+                l.tog("Mod menu", desc, "mod_menu", menu, Some(("EXPERIMENTAL", theme::AMARELO)));
+            } else {
+                l.acao("Mod menu (INDIANO MOD)", "Só para jogar offline. É baixado da página do projeto; o antivírus pode estranhar", ic::BAIXAR, "Instalar", EstiloBotao::Secundario, Acao::ModInstalar, ocupado);
+            }
+            if tirar {
+                l.acao("Remover o mod menu", "Apaga os arquivos do INDIANO MOD; o jogo e os saves ficam", ic::CANCELAR, "Remover", EstiloBotao::Secundario, Acao::ModRemover, ocupado);
+            }
+            l.fim_secao();
             l.secao(ic::ENGRENAGEM, "Avançado", if avancado { 3 } else { 1 });
             l.tog("Modo avançado", "Mostra opções de teste: threads do preload e simulação de memória de vídeo", "modo_avancado", avancado, None);
             if avancado {
@@ -1311,9 +1339,12 @@ fn configuracoes(l: &mut L) {
                 l.sel("Simular memória de vídeo", "Testa orçamentos de 8 e 12 GB (LARP_SIM_VRAM_MB)", "sim_vram_mb", None);
             }
             l.fim_secao();
-            l.secao(ic::AJUDA, "Ajuda", 2);
+            l.secao(ic::AJUDA, "Ajuda", if desinstala { 3 } else { 2 });
             l.acao("Assistente de primeiros passos", "Refaz a configuração guiada em 5 etapas", ic::AJUDA, "Abrir", EstiloBotao::Destaque, Acao::AbrirWizard(1), false);
-            l.acao("Guia de primeiros passos", "O passo a passo completo em texto (docs\\primeiros-passos.md)", ic::ARQUIVO, "Abrir guia", EstiloBotao::Secundario, Acao::AbrirGuia, false);
+            l.acao("Guia de configuração", "Todas as opções explicadas em texto", ic::ARQUIVO, "Abrir guia", EstiloBotao::Secundario, Acao::AbrirGuia, false);
+            if desinstala {
+                l.acao("Desinstalar", "Remove o launcher, o motor e os shaders. O jogo, os saves e as configurações ficam", ic::CANCELAR, "Desinstalar", EstiloBotao::Secundario, Acao::Desinstalar, ocupado);
+            }
             l.fim_secao();
         }
     }
@@ -1370,7 +1401,7 @@ fn changelog_tela(l: &mut L) {
 }
 
 /// Os créditos: o projeto, quem fez, o que fez e a licença.
-const CREDITOS: [(&str, &str, &str, &str); 5] = [
+const CREDITOS: [(&str, &str, &str, &str); 9] = [
     ("VIctory", "Marvisak e contribuidores", "A camada de compatibilidade original: a base de tudo.", "GPL-3.0-or-later"),
     (
         "LARP",
@@ -1391,12 +1422,20 @@ const CREDITOS: [(&str, &str, &str, &str); 5] = [
         "Este launcher: o visual Leonida, o assistente, o Performance Center e os pacotes assinados.",
         "GPL-3.0-or-later",
     ),
+    ("vkd3d-proton", "Hans-Kristian Arntzen, Philip Rebohle, Valve e contribuidores", "Traduz o Direct3D 12 do motor para Vulkan. O pacote usa uma versão com ajustes para a RX 580.", "LGPL-2.1-or-later"),
+    (
+        "Mesa / RADV",
+        "Projeto Mesa; suporte a Windows (WDDM2) de Lukas Lipp",
+        "O driver Vulkan do Linux e a base do RADV experimental no Windows. O suporte à RX 580 no Windows é um porte nosso, não oficial.",
+        "MIT",
+    ),
+    ("Proton e umu-launcher", "Valve, CachyOS, Open Wine Components e contribuidores", "Fazem o motor de Windows rodar no Linux. O launcher baixa dos endereços oficiais.", "BSD-3-Clause / GPL-3.0"),
+    ("Comunidade", "bymsec, eufrost e quem testou", "Ideias e testes que ajudaram nas correções de imagem e na janela de 8 GB.", "Obrigado"),
 ];
 
 /// O Sobre: a marca, a licença GPL-3.0-or-later e os créditos completos.
 fn sobre(l: &mut L) {
     let gfx = l.gfx;
-    let repo = format!("https://github.com/{}", crate::atualizar::REPO);
 
     // A marca.
     let r = Ret::new(l.x, l.y, l.w, 140.0);
@@ -1408,18 +1447,20 @@ fn sobre(l: &mut L) {
     let nx = tx + aw + 10.0;
     gfx.texto_degrade("AMD LEGACY", Estilo::Titulo, Ret::new(nx, r.y + 18.0, 280.0, 40.0), Alinha::Esq, "sobre_amd_legacy", &theme::DEGRADE_AMD, (nx, r.y + 18.0), (nx + 190.0, r.y + 50.0));
     gfx.texto(
-        &format!("Versão {} · launcher nativo Win32 + Direct2D para o motor LARP", crate::atualizar::versao_atual()),
+        &format!("Versão {} · launcher para Windows e Linux, para o motor LARP", crate::atualizar::versao_atual()),
         Estilo::Corpo,
         Ret::new(tx, r.y + 58.0, (r.direita() - tx - 20.0).max(10.0), 20.0),
         Alinha::Esq,
         theme::TEXTO_DIM,
     );
     let largura = |t: &str| gfx.medir(t, Estilo::Botao).0 + 56.0;
-    let b1 = Ret::new(tx, r.y + 90.0, largura("Repositório no GitHub"), 34.0);
-    botao(gfx, l.est, l.alvos, b1, ic::ABRIR, "Repositório no GitHub", EstiloBotao::Destaque, Acao::AbrirLink(repo.clone()), crate::atualizar::REPO.is_empty());
+    let b1 = Ret::new(tx, r.y + 90.0, largura("Página do projeto"), 34.0);
+    botao(gfx, l.est, l.alvos, b1, ic::ABRIR, "Página do projeto", EstiloBotao::Destaque, Acao::AbrirLink(crate::atualizar::PAGINA.to_owned()), false);
     let b2 = Ret::new(b1.direita() + 10.0, b1.y, largura("Ver changelog"), 34.0);
     botao(gfx, l.est, l.alvos, b2, ic::ESTRELA, "Ver changelog", EstiloBotao::Secundario, Acao::AbaSub(Pagina::Sistema, SUB_CHANGELOG), false);
     l.y += r.h + 16.0;
+
+    l.y += projeto::painel(gfx, l.est, l.alvos, l.x, l.y, l.w) + 16.0;
 
     // A licença.
     let licenca = "O Acontese AMD Legacy (derivado do AconteseNvidia) é software livre sob a GPL-3.0-or-later: você pode usar, estudar, modificar e \
@@ -1432,7 +1473,7 @@ fn sobre(l: &mut L) {
     theme::titulo_secao(gfx, r.x + 18.0, r.y + 16.0, r.w - 36.0, ic::ESCUDO, "Licença");
     gfx.paragrafo(licenca, Estilo::Corpo, Ret::new(r.x + 18.0, r.y + 44.0, tw, alt + 2.0), theme::TEXTO_DIM);
     let b = Ret::new(r.x + 18.0, r.y + 44.0 + alt + 14.0, largura("Ler a licença"), 34.0);
-    botao(gfx, l.est, l.alvos, b, ic::ARQUIVO, "Ler a licença", EstiloBotao::Secundario, Acao::AbrirLink(format!("{repo}/blob/main/LICENSE")), false);
+    botao(gfx, l.est, l.alvos, b, ic::ARQUIVO, "Ler a licença", EstiloBotao::Secundario, Acao::AbrirLink(format!("{}/src/branch/main/LICENSE", crate::atualizar::PAGINA)), false);
     l.y += r.h + 16.0;
 
     // Os créditos.
@@ -1461,9 +1502,7 @@ fn sobre(l: &mut L) {
     let aviso = "O lançador usa um fundo próprio ou uma imagem escolhida por você. \
                  Não é afiliado nem endossado pelo desenvolvedor ou pela distribuidora do jogo. NVIDIA, GeForce e DLSS \
                  são marcas da NVIDIA Corporation.";
-    let alt = gfx.altura_paragrafo(aviso, Estilo::Pequeno, l.w - 8.0);
-    gfx.paragrafo(aviso, Estilo::Pequeno, Ret::new(l.x + 4.0, l.y, l.w - 8.0, alt + 2.0), theme::TEXTO_SUAVE);
-    l.y += alt + 12.0;
+    l.nota(aviso);
 }
 
 #[cfg(test)]
@@ -1482,16 +1521,12 @@ mod tests {
     }
 
     #[test]
-    fn cada_perfil_do_inicio_tem_identidade_propria() {
-        let v: Vec<VisualPerfil> = PERFIS_INICIO.into_iter().map(visual_perfil).collect();
-        let nomes: Vec<&str> = v.iter().map(|p| p.nome).collect();
-        assert_eq!(nomes, ["Qualidade", "Desempenho", "Leve", "Equilibrado"]); // acontese-amdlegacy: perfis calibrados na RX 580
-        let pilulas: Vec<&str> = v.iter().map(|p| p.pilula).collect();
-        assert_eq!(pilulas, ["1080p Balanced", "720p", "8 GB VRAM", "12 GB VRAM"]);
-        // Cada degradê do cartão ativo tem nome próprio (o cache de pincéis é por nome) e só a Qualidade brilha.
+    fn cada_modo_tem_identidade_propria() {
+        let v: Vec<VisualPerfil> = Perfil::MODOS.into_iter().map(visual_perfil).collect();
+        assert_eq!(v[3].pilula, "Não recomendado");
+        // Cada degradê do cartão ativo tem nome próprio (o cache de pincéis é por nome).
         for (i, a) in v.iter().enumerate() {
-            assert!(v.iter().skip(i + 1).all(|b| b.degrade != a.degrade && b.icone != a.icone));
-            assert_eq!(a.halo, a.nome == "Qualidade");
+            assert!(v.iter().skip(i + 1).all(|b| b.degrade != a.degrade && b.icone != a.icone && b.pilula != a.pilula));
         }
     }
 

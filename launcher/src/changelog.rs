@@ -33,6 +33,27 @@ pub struct VersaoNotas {
 
 pub const HISTORICO: &[VersaoNotas] = &[
     VersaoNotas {
+        versao: "v0.4.0",
+        data: "23/12/2026",
+        titulo: "Linux, 4 modos de gráfico e 7 idiomas",
+        itens: &[
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Instalador no lugar do ZIP: acha o jogo, põe tudo na pasta dele e pergunta o idioma, o modo de gráfico e se você quer o mod menu." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Launcher para Linux, que baixa e prepara o Proton sozinho." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Página Saves: traga as suas partidas de outro port, use um save pronto (casa do Jason ou 70% do jogo) e volte para um backup." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "4 modos de gráfico: Desempenho, Balanceado (recomendado), Qualidade e Ultra qualidade (só para desenvolvimento)." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Launcher e menu F10 em português, inglês, espanhol, francês, russo, árabe e turco." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Página Correções no Windows: libera os 8 GB da placa para o processador, com os riscos explicados, aceite e botão de desfazer." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Driver RADV experimental no Windows, só para a placa e o driver que testamos. Nada é instalado no sistema." },
+            ItemMudanca { tag: TagMudanca::Correcao, texto: "Água sem os espigões verdes e com a luz certa, em todos os modos." },
+            ItemMudanca { tag: TagMudanca::Correcao, texto: "Pintura dos carros sem manchas, luz certa dentro das casas e árvores nítidas de longe (Balanceado para cima)." },
+            ItemMudanca { tag: TagMudanca::Correcao, texto: "Preparar os shaders agora prepara também os gráficos que o jogo usa: menos travadas no começo. O aviso some quando termina." },
+            ItemMudanca { tag: TagMudanca::Correcao, texto: "O Performance Center agora mostra FPS, memória e uso da placa durante a partida." },
+            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Aviso na primeira abertura: o Acontese é gratuito. Quem vende não é da nossa equipe." },
+            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Imagens de fundo de volta no launcher, e agora também no instalador." },
+            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Quem vem da v0.3.0: a primeira partida prepara os shaders de novo, uma vez só." },
+        ],
+    },
+    VersaoNotas {
         versao: "v0.3.0",
         data: "19/12/2026",
         titulo: "AMD Legacy: RX 580 em 1080p",

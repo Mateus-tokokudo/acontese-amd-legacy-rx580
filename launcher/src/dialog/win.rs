@@ -18,8 +18,8 @@ fn escolher(owner: isize, title: &str, extra: FILEOPENDIALOGOPTIONS, filtro: Opt
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let options = dialog.GetOptions().ok()?;
         dialog.SetOptions(options | FOS_FORCEFILESYSTEM | extra).ok()?;
-        dialog.SetTitle(&HSTRING::from(title)).ok()?;
-        let textos = filtro.map(|(nome, padrao)| (HSTRING::from(nome), HSTRING::from(padrao)));
+        dialog.SetTitle(&HSTRING::from(&*crate::i18n::tr(title))).ok()?;
+        let textos = filtro.map(|(nome, padrao)| (HSTRING::from(&*crate::i18n::tr(nome)), HSTRING::from(padrao)));
         if let Some((nome, padrao)) = &textos {
             let spec = [COMDLG_FILTERSPEC { pszName: PCWSTR(nome.as_ptr()), pszSpec: PCWSTR(padrao.as_ptr()) }];
             dialog.SetFileTypes(&spec).ok()?;
@@ -58,10 +58,10 @@ pub fn save_file(
         let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let options = dialog.GetOptions().ok()?;
         dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT).ok()?;
-        dialog.SetTitle(&HSTRING::from(title)).ok()?;
+        dialog.SetTitle(&HSTRING::from(&*crate::i18n::tr(title))).ok()?;
         dialog.SetFileName(&HSTRING::from(default_name)).ok()?;
         dialog.SetDefaultExtension(&HSTRING::from(default_ext)).ok()?;
-        let (fnome, fpadrao) = (HSTRING::from(nome), HSTRING::from(padrao));
+        let (fnome, fpadrao) = (HSTRING::from(&*crate::i18n::tr(nome)), HSTRING::from(padrao));
         let spec = [COMDLG_FILTERSPEC { pszName: PCWSTR(fnome.as_ptr()), pszSpec: PCWSTR(fpadrao.as_ptr()) }];
         dialog.SetFileTypes(&spec).ok()?;
         dialog.Show(Some(HWND(owner as *mut _))).ok()?;

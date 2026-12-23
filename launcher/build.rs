@@ -5,10 +5,16 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=icone/icone.ico");
     println!("cargo:rerun-if-env-changed=PATH");
     println!("cargo:rerun-if-env-changed=ProgramFiles(x86)");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
+    }
+    // As DLLs do próprio executável vêm só de System32: ele roda como administrador na correção da janela de 8 GB,
+    // e a pasta do jogo costuma ter dxgi.dll e afins de mods.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
     }
     let versao = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
     let partes: Vec<u32> = versao.split(['.', '-', '+']).take(3).map(|p| p.parse().unwrap_or(0)).collect();
@@ -45,7 +51,9 @@ BEGIN
 END
 "#
     );
-    if std::fs::write(&rc, texto).is_err() {
+    // Ao lado do .rc e pelo nome: a pasta do projeto pode ter acento.
+    let icone = if std::fs::copy("icone/icone.ico", saida.join("icone.ico")).is_ok() { "1 ICON \"icone.ico\"\n" } else { "" };
+    if std::fs::write(&rc, format!("{icone}{texto}")).is_err() {
         return;
     }
     let res = saida.join("acontese.res");
@@ -53,7 +61,7 @@ END
         println!("cargo:warning=rc.exe (Windows SDK) não encontrado: o executável sai sem metadados de versão");
         return;
     };
-    let ok = Command::new(&compilador).arg("/nologo").arg("/fo").arg(&res).arg(&rc).status().is_ok_and(|s| s.success());
+    let ok = Command::new(&compilador).arg("/nologo").arg("/fo").arg(&res).arg(&rc).current_dir(&saida).status().is_ok_and(|s| s.success());
     if ok {
         println!("cargo:rustc-link-arg-bins={}", res.display());
     } else {
@@ -65,6 +73,10 @@ END
 fn achar_rc() -> Option<PathBuf> {
     if Command::new("rc.exe").arg("/?").output().is_ok() {
         return Some(PathBuf::from("rc.exe"));
+    }
+    // Compilando para Windows no Linux: o do LLVM aceita os mesmos argumentos.
+    if Command::new("llvm-rc").arg("/?").output().is_ok() {
+        return Some(PathBuf::from("llvm-rc"));
     }
     let programas = std::env::var_os("ProgramFiles(x86)")?;
     let base = Path::new(&programas).join("Windows Kits").join("10").join("bin");

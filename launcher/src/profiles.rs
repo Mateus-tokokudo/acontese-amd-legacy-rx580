@@ -1,291 +1,141 @@
-//! Perfis automáticos por hardware (estilo Project Alpha): aplicam em 1 clique
-//! os melhores ajustes para 8 GB VRAM / 16 GB RAM, 12 GB VRAM, 16 GB+ Series X
-//! ou Máximo FPS Nativo.
+//! Os 4 modos de gráfico da RX 580. Todos usam a mesma base (Series S, 1920x1080, 30 FPS e as mesmas opções do jogo) e
+//! todos têm a correção da água, que vem do `rx580_env.txt` do pacote. O que muda de um para o outro é o tamanho em que
+//! a imagem é desenhada antes do upscaling e se as outras correções de imagem entram (`Launcher::correcoes`).
 
 use crate::config::Launcher;
-use crate::hardware::{GpuVendor, HardwareInfo};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Perfil {
-    /// RX 580 Desempenho (720p): DittoSR Ultra Desempenho.
-    Rx580Desempenho,
-    /// RX 580 Qualidade (1080p): DittoSR Balanced, render 1120x624. O perfil em uso na placa de referência.
-    Rx580Qualidade,
-    Vram8,
-    Vram12,
-    Vram16,
-    MaxFps,
+    /// 976x544 e só a correção da água: o mais rápido.
+    Desempenho,
+    /// 1120x624 com todas as correções: o modo dos testes e o padrão.
+    Balanceado,
+    /// 1280x720 com todas as correções.
+    Qualidade,
+    /// 1488x832 com todas as correções: pesado demais para jogar, serve para desenvolvimento.
+    Ultra,
+    /// Ajustes feitos à mão.
     Custom,
 }
 
 impl Perfil {
-    pub const ALL: [Perfil; 7] = [
-        Perfil::Rx580Qualidade,
-        Perfil::Rx580Desempenho,
-        Perfil::Vram8,
-        Perfil::Vram12,
-        Perfil::Vram16,
-        Perfil::MaxFps,
-        Perfil::Custom,
-    ];
-
-    /// Acontese AMD Legacy: apenas os perfis calibrados da RX 580 ficam destravados. Os demais seguem travados até
-    /// serem medidos nesta linha de placas. `Custom` identifica ajustes manuais, sem ser um perfil selecionável.
-    pub fn liberado(self) -> bool {
-        matches!(self, Perfil::Rx580Desempenho | Perfil::Rx580Qualidade)
-    }
-
-    /// O perfil que vale de fato: um travado vira o perfil RX 580 Qualidade.
-    pub fn efetivo(self) -> Perfil {
-        if self.liberado() { self } else { Perfil::Rx580Qualidade }
-    }
+    /// Os modos que dá para escolher, na ordem da tela.
+    pub const MODOS: [Perfil; 4] = [Perfil::Desempenho, Perfil::Balanceado, Perfil::Qualidade, Perfil::Ultra];
 
     pub fn id(self) -> &'static str {
         match self {
-            Perfil::Rx580Desempenho => "rx580_o3_desempenho",
-            Perfil::Rx580Qualidade => "rx580_qualidade_1080p",
-            Perfil::Vram8 => "vram8",
-            Perfil::Vram12 => "vram12",
-            Perfil::Vram16 => "vram16",
-            Perfil::MaxFps => "max_fps",
+            Perfil::Desempenho => "desempenho",
+            Perfil::Balanceado => "balanceado",
+            Perfil::Qualidade => "qualidade",
+            Perfil::Ultra => "ultra",
             Perfil::Custom => "custom",
         }
     }
 
     pub fn from_id(id: &str) -> Self {
+        Self::MODOS.into_iter().find(|p| p.id() == id).unwrap_or(Perfil::Custom)
+    }
+
+    /// O modo que substitui um perfil de versão anterior (`None`: `id` já é desta versão ou é um ajuste manual).
+    pub fn de_versao_anterior(id: &str) -> Option<Self> {
         match id {
-            "rx580_o3_desempenho" => Perfil::Rx580Desempenho,
-            "rx580_qualidade_1080p" | "rx580_o2_qualidade" | "rx580" => Perfil::Rx580Qualidade,
-            "vram8" => Perfil::Vram8,
-            "vram12" => Perfil::Vram12,
-            "vram16" => Perfil::Vram16,
-            "max_fps" => Perfil::MaxFps,
-            _ => Perfil::Custom,
+            "rx580_o3_desempenho" => Some(Perfil::Desempenho),
+            "auto" | "rx580" | "rx580_o2_qualidade" | "rx580_qualidade_1080p" | "vram8" | "vram12" | "vram16" | "max_fps" => {
+                Some(Perfil::Balanceado)
+            }
+            _ => None,
         }
     }
 
     pub fn titulo(self) -> &'static str {
         match self {
-            Perfil::Rx580Desempenho => "RX 580 Desempenho (720p)",
-            Perfil::Rx580Qualidade => "RX 580 Qualidade (1080p)",
-            Perfil::Vram8 => "8 GB VRAM / 16 GB RAM",
-            Perfil::Vram12 => "12 GB VRAM (Equilibrado)",
-            Perfil::Vram16 => "16 GB+ Series X (Qualidade)",
-            Perfil::MaxFps => "Máximo FPS Nativo",
+            Perfil::Desempenho => "Desempenho",
+            Perfil::Balanceado => "Balanceado",
+            Perfil::Qualidade => "Qualidade",
+            Perfil::Ultra => "Ultra qualidade",
             Perfil::Custom => "Personalizado",
         }
     }
 
     pub fn descricao(self) -> &'static str {
         match self {
-            Perfil::Rx580Desempenho => "Foco em FPS na RX 580: Series S, 1280x720, DittoSR Ultra Desempenho (render 432x240), barreira otimizada e 1 cascata de sombra. Não remedido com o motor da 0.3.0",
-            Perfil::Rx580Qualidade => "O perfil em uso na placa de referência: Series S, 1920x1080, DittoSR Balanced (render 1120x624), reflexos RT nível 6, streaming de 3000 MB e 1 cascata de sombra",
-            Perfil::Vram8 => "Para placas de 8 GB: Series S em 1080p, texturas um nível abaixo e DLSS/FSR em Desempenho",
-            Perfil::Vram12 => "Para placas de 12 GB: Series X em 1080p com DLSS/FSR em Desempenho",
-            Perfil::Vram16 => "Para 16 GB ou mais: Series X em 1440p, DLSS/FSR em Qualidade e Frame Gen 2x",
-            Perfil::MaxFps => "Series S mirando 60 FPS estáveis, sem geração de quadros",
-            Perfil::Custom => "Suas escolhas nas abas Gráficos e Controles",
+            Perfil::Desempenho => "O mais rápido: imagem interna de 976x544 e só a correção da água. As outras correções de imagem ficam desligadas.",
+            Perfil::Balanceado => "O modo dos nossos testes na RX 580: todas as correções de imagem, com imagem interna de 1120x624.",
+            Perfil::Qualidade => "Tudo do Balanceado com a imagem mais nítida: imagem interna de 1280x720. Perde alguns FPS.",
+            Perfil::Ultra => "Não recomendado para jogar: imagem interna de 1488x832, bem mais pesada. Existe só para desenvolvimento.",
+            Perfil::Custom => "As suas escolhas em Perfis e Gráficos. Clique num modo para voltar aos ajustes prontos.",
         }
     }
 
-    /// O nome curto, para os botões de perfil da tela inicial.
-    pub fn titulo_curto(self) -> &'static str {
-        match self {
-            Perfil::Rx580Desempenho => "RX 580 Desempenho",
-            Perfil::Rx580Qualidade => "RX 580 Qualidade",
-            Perfil::Vram8 => "Leve",
-            Perfil::Vram12 => "Equilibrado",
-            Perfil::Vram16 => "Qualidade",
-            Perfil::MaxFps => "Máx FPS",
-            Perfil::Custom => "Meu ajuste",
-        }
+    /// Falso só no Ultra qualidade: ele existe para desenvolvimento.
+    pub fn recomendado(self) -> bool {
+        self != Perfil::Ultra
     }
 
-    /// A linha de baixo do botão de perfil (para quem é).
-    pub fn sub(self) -> &'static str {
+    fn upscaling(self) -> &'static str {
         match self {
-            Perfil::Rx580Desempenho => "720p",
-            Perfil::Rx580Qualidade => "1080p, padrão",
-            Perfil::Vram8 => "8 GB",
-            Perfil::Vram12 => "12 GB",
-            Perfil::Vram16 => "16 GB+",
-            Perfil::MaxFps => "sem FG",
-            Perfil::Custom => "manual",
+            Perfil::Desempenho => "performance",
+            Perfil::Balanceado | Perfil::Custom => "balanced",
+            Perfil::Qualidade => "quality",
+            Perfil::Ultra => "ultra quality",
         }
     }
 }
 
-pub fn aplicar(cfg: &mut Launcher, perfil: Perfil, hw: Option<&HardwareInfo>) {
-    // Acontese AMD Legacy: perfis travados não se aplicam; vale o perfil RX 580 Qualidade.
-    let perfil = perfil.efetivo();
+pub fn aplicar(cfg: &mut Launcher, perfil: Perfil) {
+    if perfil == Perfil::Custom {
+        return;
+    }
     cfg.perfil = perfil.id().to_owned();
-    let is_nvidia = hw.is_some_and(|h| h.vendor == GpuVendor::Nvidia);
-    let need_cvv = hw.is_some_and(|h| h.vendor == GpuVendor::Nvidia && !h.gpu_upload_suportado);
-    match perfil {
-        Perfil::Rx580Qualidade => {
-            // O perfil em uso na RX 580 2048SP 8 GB: 1080p Balanced (render 1120x624), RT nível 6, streaming de 3000 MB.
-            cfg.console = "series-s".to_owned();
-            cfg.resolution = "1920x1080".to_owned();
-            cfg.stream_budget = "3000".to_owned();
-            cfg.frame_rate = "30".to_owned();
-            cfg.upscaler = "dittosr".to_owned();
-            cfg.upscaler_mode = "balanced".to_owned();
-            cfg.upscaler_sharpening = "off".to_owned();
-            cfg.texture_detail = "2 levels down".to_owned();
-            cfg.frame_generation = "off".to_owned();
-            cfg.frame_generator = "mvfg".to_owned();
-            cfg.fg_backend = "streamline".to_owned();
-            cfg.fg_hudless = true;
-            cfg.motion_blur = "off".to_owned();
-            cfg.reflex = "off".to_owned();
-            cfg.exposure = 0.5;
-            cfg.pipeline_wait_ms = 20;
-            cfg.preload_threads = "8".to_owned();
-            cfg.nvapi_cvv = false;
-            cfg.game_extras.clear();
-            for (k, v) in RX580_QUALIDADE_JOGO {
-                cfg.game_extras.insert((*k).to_owned(), (*v).to_owned());
-            }
-        }
-        Perfil::Rx580Desempenho => {
-            // 720p Ultra Desempenho, calibrado na RX 580 2048SP 8 GB com o motor da 0.2.0.
-            cfg.console = "series-s".to_owned();
-            cfg.resolution = "1280x720".to_owned();
-            cfg.stream_budget = "default".to_owned();
-            cfg.frame_rate = "30".to_owned();
-            cfg.upscaler = "dittosr".to_owned();
-            cfg.upscaler_mode = "ultra performance".to_owned();
-            cfg.upscaler_sharpening = "off".to_owned();
-            cfg.texture_detail = "2 levels down".to_owned();
-            cfg.frame_generation = "off".to_owned();
-            cfg.frame_generator = "mvfg".to_owned();
-            cfg.motion_blur = "off".to_owned();
-            cfg.reflex = "off".to_owned();
-            cfg.exposure = 0.5;
-            cfg.pipeline_wait_ms = 20;
-            cfg.nvapi_cvv = false;
-            cfg.game_extras.clear();
-            for (k, v) in RX580_JOGO {
-                cfg.game_extras.insert((*k).to_owned(), (*v).to_owned());
-            }
-        }
-        Perfil::Vram8 => {
-            cfg.console = "series-s".to_owned();
-            cfg.resolution = "1920x1080".to_owned();
-            cfg.stream_budget = "2000".to_owned();
-            cfg.frame_rate = "60".to_owned();
-            cfg.upscaler = if is_nvidia { "dlss" } else { "fsr" }.to_owned();
-            cfg.upscaler_mode = "performance".to_owned();
-            cfg.texture_detail = "1 level down".to_owned();
-            cfg.frame_generation = "off".to_owned();
-            cfg.pipeline_wait_ms = 8;
-            cfg.nvapi_cvv = need_cvv;
-        }
-        Perfil::Vram12 => {
-            cfg.console = "series-x".to_owned();
-            cfg.resolution = "1920x1080".to_owned();
-            cfg.stream_budget = "4000".to_owned();
-            cfg.frame_rate = "60".to_owned();
-            cfg.upscaler = if is_nvidia { "dlss" } else { "fsr" }.to_owned();
-            cfg.upscaler_mode = "performance".to_owned();
-            cfg.texture_detail = "full".to_owned();
-            cfg.frame_generation = "off".to_owned();
-            cfg.pipeline_wait_ms = 8;
-            cfg.nvapi_cvv = need_cvv;
-        }
-        Perfil::Vram16 => {
-            cfg.console = "series-x".to_owned();
-            cfg.resolution = "2560x1440".to_owned();
-            cfg.stream_budget = "default".to_owned();
-            cfg.frame_rate = "60".to_owned();
-            cfg.upscaler = if is_nvidia { "dlss" } else { "fsr" }.to_owned();
-            cfg.upscaler_mode = "quality".to_owned();
-            cfg.texture_detail = "full".to_owned();
-            cfg.frame_generation = "2x".to_owned();
-            cfg.frame_generator = if is_nvidia { "dlss" } else { "fsr" }.to_owned();
-            cfg.pipeline_wait_ms = 8;
-            cfg.nvapi_cvv = need_cvv;
-        }
-        Perfil::MaxFps => {
-            cfg.console = "series-s".to_owned();
-            cfg.resolution = "1920x1080".to_owned();
-            cfg.stream_budget = "3000".to_owned();
-            cfg.frame_rate = "60".to_owned();
-            cfg.upscaler = if is_nvidia { "dlss" } else { "fsr" }.to_owned();
-            cfg.upscaler_mode = "performance".to_owned();
-            cfg.texture_detail = "full".to_owned();
-            cfg.frame_generation = "off".to_owned();
-            cfg.reflex = if is_nvidia { "boost" } else { "on" }.to_owned();
-            cfg.pipeline_wait_ms = 8;
-            cfg.nvapi_cvv = need_cvv;
-        }
-        Perfil::Custom => {}
+    cfg.correcoes = perfil != Perfil::Desempenho;
+    cfg.sombra_extra = false;
+    cfg.console = "series-s".to_owned();
+    cfg.resolution = "1920x1080".to_owned();
+    cfg.stream_budget = "3000".to_owned();
+    cfg.frame_rate = "30".to_owned();
+    cfg.upscaler = "dittosr".to_owned();
+    cfg.upscaler_mode = perfil.upscaling().to_owned();
+    cfg.upscaler_sharpening = "off".to_owned();
+    cfg.texture_detail = "2 levels down".to_owned();
+    cfg.frame_generation = "off".to_owned();
+    cfg.frame_generator = "mvfg".to_owned();
+    cfg.fg_backend = "streamline".to_owned();
+    cfg.fg_hudless = true;
+    cfg.motion_blur = "off".to_owned();
+    cfg.reflex = "off".to_owned();
+    cfg.exposure = 0.5;
+    cfg.pipeline_wait_ms = 20;
+    cfg.preload_threads = "8".to_owned();
+    cfg.nvapi_cvv = false;
+    cfg.game_extras.clear();
+    for (k, v) in OPCOES_DO_JOGO {
+        cfg.game_extras.insert((*k).to_owned(), (*v).to_owned());
     }
 }
 
-/// As opções do jogo do perfil validado na RX 580 (dez/2026). Ver README: fps medido e condições.
-const RX580_JOGO: &[(&str, &str)] = &[
-    ("alpha_transmission", "high"),
-    ("bvh_quality", "low"),
-    ("decal_quality", "high"),
-    ("decoration_texture_shift", "0"),
-    ("deepsurface_quality", "high"),
-    ("directional_screen_space_shadow_quality", "0"),
-    ("directional_shadow_quality", "medium"),
-    ("fur_display_quality", "medium"),
-    ("global_illumination_quality", "medium"),
-    ("graphics_quality_preset", "0"),
-    ("grass_lod", "0.5"),
-    ("hair_gpu_memory_budget", "low"),
-    ("hair_simulation_quality", "low"),
-    ("imposter_quality", "low"),
-    ("lighting_quality", "medium"),
-    ("local_shadow_quality", "low"),
-    ("map_msaa", "off"),
-    ("mirror_quality", "low"),
-    ("object_detail_distance", "0.5"),
-    ("particle_quality", "medium"),
-    ("people_props_texture_limit", "low"),
-    ("people_texture_limit", "low"),
-    ("pom_quality", "medium"),
-    ("reflection_quality", "low"),
-    ("rt_directional_shadows", "low"),
-    ("rt_dynamic_shadows", "off"),
-    ("rt_local_shadows", "low"),
-    ("rt_lod_light_shadows", "off"),
-    ("shadow_alpha_shadow_quality", "low"),
-    ("shadow_alpha_tinted_shadows", "off"),
-    ("shadow_grass_shadows", "low"),
-    ("shadow_long_shadows", "off"),
-    ("shadow_particle_shadows", "off"),
-    ("shadow_soft_shadows", "high"),
-    ("small_cull_threshold", "2"),
-    ("ssro_sample_count", "2"),
-    ("subsurface_scatter_quality", "medium"),
-    ("tessellation", "low"),
-    ("texture_quality", "low"),
-    ("texture_streaming_quality", "low"),
-    ("timecycle_quality", "low"),
-    ("tree_quality", "low"),
-    ("tree_tessellation_enabled", "off"),
-    ("vehicle_hd_count", "0"),
-    ("vehicle_texture_limit", "low"),
-    ("volumetrics_lighting_quality", "low"),
-    ("volumetrics_quality", "low"),
-    ("volumetrics_raymarch_resolution_unclamped", "off"),
-    ("water_lighting_quality", "high"),
-    ("water_quality", "low"),
-    ("water_reflection_res_x", "256"),
-    ("water_reflection_res_y", "128"),
-    ("water_reflection_ssr", "on"),
-    ("water_simulation_quality", "low"),
-    ("water_surface_wave_sim_quality", "low"),
-    ("water_tessellation_quality", "low"),
-    ("weapon_texture_limit", "low"),
-];
+/// Acerta `cfg.perfil` pelos ajustes que estão valendo: mudar o upscaling na mão (ou no F10) vira Personalizado, e voltar
+/// aos valores de um modo volta a ser esse modo. Brilho, controles e a 2ª área de sombra são gosto e não contam.
+pub fn conferir(cfg: &mut Launcher) {
+    let resumo = |c: &Launcher| {
+        let mut jogo = c.game_extras.clone();
+        jogo.retain(|_, v| v != "default");
+        let textos = [
+            &c.console, &c.resolution, &c.stream_budget, &c.frame_rate, &c.upscaler, &c.upscaler_mode, &c.upscaler_sharpening,
+            &c.texture_detail, &c.frame_generation, &c.motion_blur,
+        ];
+        (textos.map(String::clone), jogo, c.correcoes)
+    };
+    let atual = resumo(cfg);
+    let modo = Perfil::MODOS.into_iter().find(|p| {
+        let mut c = cfg.clone();
+        aplicar(&mut c, *p);
+        resumo(&c) == atual
+    });
+    cfg.perfil = modo.unwrap_or(Perfil::Custom).id().to_owned();
+}
 
-/// As 58 opções do jogo do perfil RX 580 Qualidade (1080p).
-const RX580_QUALIDADE_JOGO: &[(&str, &str)] = &[
+/// As 58 opções do jogo, iguais nos 4 modos: as que rodaram nos testes na RX 580 2048SP de 8 GB.
+const OPCOES_DO_JOGO: &[(&str, &str)] = &[
     ("directional_shadow_quality", "low"),
     ("global_illumination_quality", "low"),
     ("graphics_quality_preset", "0"),
@@ -350,24 +200,55 @@ const RX580_QUALIDADE_JOGO: &[(&str, &str)] = &[
 mod tests {
     use super::*;
 
-    /// Acontese AMD Legacy: perfis RX 580 liberados; qualquer perfil travado vira o RX 580 Qualidade.
     #[test]
-    fn apenas_os_dois_perfis_rx580_estao_liberados() {
-        for p in Perfil::ALL {
+    fn os_4_modos_so_mudam_o_upscaling_e_as_correcoes() {
+        let mut base = Launcher::default();
+        aplicar(&mut base, Perfil::Balanceado);
+        for (p, upscaling, correcoes) in [
+            (Perfil::Desempenho, "performance", false),
+            (Perfil::Balanceado, "balanced", true),
+            (Perfil::Qualidade, "quality", true),
+            (Perfil::Ultra, "ultra quality", true),
+        ] {
             let mut cfg = Launcher::default();
-            aplicar(&mut cfg, p, None);
-            let esperado_liberado = matches!(p, Perfil::Rx580Desempenho | Perfil::Rx580Qualidade);
-            assert_eq!(p.liberado(), esperado_liberado, "{p:?}");
-            if p == Perfil::Rx580Desempenho {
-                assert_eq!(cfg.perfil, "rx580_o3_desempenho", "{p:?}");
-                assert_eq!(cfg.upscaler_mode, "ultra performance", "{p:?}");
-            } else {
-                assert_eq!(cfg.perfil, "rx580_qualidade_1080p", "{p:?}");
-                assert_eq!(cfg.upscaler_mode, "balanced", "{p:?}");
-                assert_eq!(cfg.resolution, "1920x1080", "{p:?}");
-            }
-            assert_eq!(Perfil::from_id(&cfg.perfil).id(), cfg.perfil, "{p:?}");
-            assert_eq!(cfg.upscaler, "dittosr", "{p:?}");
+            aplicar(&mut cfg, p);
+            assert_eq!((cfg.upscaler_mode.as_str(), cfg.correcoes), (upscaling, correcoes), "{p:?}");
+            assert_eq!(Perfil::from_id(&cfg.perfil), p);
+            assert_eq!(cfg.game_extras.len(), 58, "{p:?}");
+            (cfg.perfil, cfg.upscaler_mode, cfg.correcoes) = (base.perfil.clone(), base.upscaler_mode.clone(), base.correcoes);
+            assert_eq!(cfg, base, "{p:?}");
         }
+    }
+
+    #[test]
+    fn so_o_ultra_nao_e_recomendado() {
+        assert_eq!(Perfil::MODOS.into_iter().filter(|p| !p.recomendado()).collect::<Vec<_>>(), [Perfil::Ultra]);
+    }
+
+    #[test]
+    fn reconhece_o_modo_pelos_ajustes() {
+        let mut cfg = Launcher::default();
+        aplicar(&mut cfg, Perfil::Balanceado);
+        cfg.exposure = 1.0;
+        cfg.sombra_extra = true;
+        cfg.controls = "pad".to_owned();
+        // O settings.ini do motor não guarda as opções que estão no padrão.
+        cfg.game_extras.retain(|_, v| v != "default");
+        conferir(&mut cfg);
+        assert_eq!(cfg.perfil, "balanceado");
+        cfg.upscaler_mode = "quality".to_owned();
+        conferir(&mut cfg);
+        assert_eq!(cfg.perfil, "qualidade");
+        cfg.resolution = "1280x720".to_owned();
+        conferir(&mut cfg);
+        assert_eq!(cfg.perfil, "custom");
+    }
+
+    #[test]
+    fn personalizado_nao_mexe_em_nada() {
+        let mut cfg = Launcher { resolution: "1600x900".to_owned(), ..Launcher::default() };
+        let antes = cfg.clone();
+        aplicar(&mut cfg, Perfil::Custom);
+        assert_eq!(cfg, antes);
     }
 }

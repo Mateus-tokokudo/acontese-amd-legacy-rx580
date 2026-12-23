@@ -1,7 +1,7 @@
 //! Assistente de primeiros passos (5 etapas), no mesmo visual do launcher:
 //! 1. Pasta do jogo (e migração dos saves da v1.0)
-//! 2. Perfil do PC
-//! 3. Corrigir tudo (motor, placa de vídeo, DLSS e Agility SDK)
+//! 2. Modo de gráfico
+//! 3. Conferir o PC (Windows) ou preparar o Proton (Linux)
 //! 4. Preparar os shaders
 //! 5. Pronto para jogar
 
@@ -11,8 +11,10 @@ use crate::profiles::Perfil;
 use super::gfx::{Alinha, Cor, Enquadra, Estilo, Gfx, Ret};
 use super::theme::{self, EstiloBotao, NivelSaude, ic};
 use super::{Acao, Alvo, Estado};
+#[cfg(windows)]
+use super::Pagina;
 
-const ETAPAS: [&str; 5] = ["Pasta do jogo", "Perfil do PC", "Corrigir tudo", "Shaders", "Pronto!"];
+const ETAPAS: [&str; 5] = ["Pasta do jogo", "Modo de gráfico", if cfg!(windows) { "Conferir o PC" } else { "Proton" }, "Shaders", "Pronto!"];
 
 pub fn desenhar(gfx: &Gfx, janela: Ret, area: Ret, est: &Estado, alvos: &mut Vec<Alvo>) {
     let x = area.x + 36.0;
@@ -41,7 +43,7 @@ pub fn desenhar(gfx: &Gfx, janela: Ret, area: Ret, est: &Estado, alvos: &mut Vec
     let iy = c.y + 22.0;
     match etapa {
         1 => etapa_pasta(gfx, ix, iy, iw, est, alvos),
-        2 => etapa_perfil(gfx, ix, iy, iw, est, alvos),
+        2 => etapa_perfil(gfx, ix, iy, iw, est, alvos, false),
         3 => etapa_componentes(gfx, ix, iy, iw, est, alvos),
         4 => etapa_shaders(gfx, ix, iy, iw, est, alvos),
         _ => etapa_pronto(gfx, ix, iy, iw, est, alvos),
@@ -116,7 +118,7 @@ fn stepper(gfx: &Gfx, x: f32, y: f32, w: f32, etapa: u8, est: &Estado, alvos: &m
 }
 
 #[allow(clippy::too_many_arguments)]
-fn botao(gfx: &Gfx, est: &Estado, alvos: &mut Vec<Alvo>, r: Ret, icone: &str, texto: &str, estilo: EstiloBotao, acao: Acao, desab: bool) {
+pub(super) fn botao(gfx: &Gfx, est: &Estado, alvos: &mut Vec<Alvo>, r: Ret, icone: &str, texto: &str, estilo: EstiloBotao, acao: Acao, desab: bool) {
     theme::botao(gfx, r, icone, texto, estilo, est.hover_em(&r), desab);
     if est.focado_em(&r) {
         theme::foco(gfx, r, 9.0);
@@ -127,7 +129,7 @@ fn botao(gfx: &Gfx, est: &Estado, alvos: &mut Vec<Alvo>, r: Ret, icone: &str, te
 }
 
 /// O título da etapa e uma frase explicando o porquê.
-fn cabecalho(gfx: &Gfx, x: f32, y: f32, w: f32, titulo: &str, texto: &str) -> f32 {
+pub(super) fn cabecalho(gfx: &Gfx, x: f32, y: f32, w: f32, titulo: &str, texto: &str) -> f32 {
     gfx.texto(titulo, Estilo::Sub, Ret::new(x, y, w, 24.0), Alinha::Esq, theme::TEXTO);
     let h = gfx.paragrafo(texto, Estilo::Corpo, Ret::new(x, y + 30.0, w, 60.0), theme::TEXTO_DIM);
     y + 30.0 + h + 18.0
@@ -135,7 +137,7 @@ fn cabecalho(gfx: &Gfx, x: f32, y: f32, w: f32, titulo: &str, texto: &str) -> f3
 
 /// Uma linha de situação com um botão opcional à direita.
 #[allow(clippy::too_many_arguments)]
-fn item(gfx: &Gfx, est: &Estado, alvos: &mut Vec<Alvo>, x: f32, y: f32, w: f32, nivel: NivelSaude, texto: &str, botao_txt: Option<(&str, Acao)>) -> f32 {
+pub(super) fn item(gfx: &Gfx, est: &Estado, alvos: &mut Vec<Alvo>, x: f32, y: f32, w: f32, nivel: NivelSaude, texto: &str, botao_txt: Option<(&str, Acao)>) -> f32 {
     let r = Ret::new(x, y, w, 46.0);
     gfx.arredondado(r, 12.0, Cor(1.0, 1.0, 1.0, 0.035));
     gfx.contorno(r, 12.0, theme::BORDA, 1.0);
@@ -173,31 +175,29 @@ fn etapa_pasta(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alvos: &mut Vec<
         let h = gfx.paragrafo(&info, Estilo::Pequeno, Ret::new(x, y, w, 40.0), theme::AMARELO);
         botao(gfx, est, alvos, Ret::new(x, y + h + 10.0, 230.0, 36.0), ic::SALVAR, "Migrar os saves", EstiloBotao::Aviso, Acao::MigrarSaves(0), est.ocupado());
     } else {
-        gfx.texto(
-            "Dica: se você jogava na v1.0, os saves antigos aparecem aqui para migrar.",
-            Estilo::Pequeno,
-            Ret::new(x, y, w, 18.0),
-            Alinha::Esq,
-            theme::TEXTO_SUAVE,
-        );
+        botao(gfx, est, alvos, Ret::new(x, y, 210.0, 36.0), ic::SALVAR, "Importar saves…", EstiloBotao::Secundario, Acao::ImportarSaves, !est.foto.pasta_ok || est.ocupado());
+        gfx.paragrafo("Já jogava em outra instalação? Traga os seus saves para cá.", Estilo::Pequeno, Ret::new(x + 226.0, y + 9.0, w - 230.0, 40.0), theme::TEXTO_SUAVE);
     }
 }
 
-fn etapa_perfil(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alvos: &mut Vec<Alvo>) {
+/// `embaixo`: a descrição de cada modo vai embaixo do nome, para painéis estreitos; senão, ao lado.
+pub(super) fn etapa_perfil(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alvos: &mut Vec<Alvo>, embaixo: bool) {
     let hw = &est.foto.hw;
     let pc = format!(
-        "Seu PC: {} ({} GB de memória de vídeo) · {} GB de RAM · {} threads · {}. O perfil marcado é o ideal para ele; dá para mudar depois.",
+        "Seu PC: {} ({} GB de memória de vídeo) · {} GB de RAM · {} threads · {}. Dá para mudar de modo quando quiser.",
         hw.gpu_nome,
         hw.vram_mb.div_ceil(1024),
         hw.ram_total_mb.div_ceil(1024),
         hw.cpu_threads,
         hw.os_label()
     );
-    let mut y = cabecalho(gfx, x, y, w, "Escolha o perfil do seu PC", &pc);
-    let rec = hw.perfil_recomendado();
-    // Acontese AMD Legacy: o assistente oferece apenas os dois perfis calibrados da RX 580.
-    for p in Perfil::ALL.into_iter().filter(|p| p.liberado()) {
-        let r = Ret::new(x, y, w, 50.0);
+    let mut y = cabecalho(gfx, x, y, w, "Escolha o modo de gráfico", &pc);
+    for p in Perfil::MODOS {
+        let (dx, dw) = if embaixo { (x + 44.0, w - 60.0) } else { (x + w * 0.42, w * 0.58 - 16.0) };
+        let alt = gfx.altura_paragrafo(p.descricao(), Estilo::Pequeno, dw);
+        let r = Ret::new(x, y, w, if embaixo { 34.0 + alt } else { 50.0 });
+        // Onde fica o nome: a altura toda, ou só a primeira linha.
+        let (ny, nh) = if embaixo { (r.y + 6.0, 20.0) } else { (r.y, r.h) };
         let ativo = est.cfg.perfil == p.id();
         let hover = est.hover_em(&r);
         if ativo {
@@ -216,21 +216,95 @@ fn etapa_perfil(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alvos: &mut Vec
         if ativo {
             gfx.circulo(cx, r.centro_y(), 4.0, theme::CORAL);
         }
-        let (tw, _) = gfx.texto_meio(p.titulo(), Estilo::Forte, Ret::new(r.x + 44.0, r.y, r.w * 0.4, r.h), Alinha::Esq, theme::TEXTO);
-        if p.id() == rec {
-            theme::etiqueta(gfx, r.x + 44.0 + tw + 10.0, r.centro_y(), "RECOMENDADO", theme::LARANJA);
+        let (tw, _) = gfx.texto_meio(p.titulo(), Estilo::Forte, Ret::new(r.x + 44.0, ny, r.w * 0.4, nh), Alinha::Esq, theme::TEXTO);
+        if p == Perfil::Balanceado {
+            theme::etiqueta(gfx, r.x + 44.0 + tw + 10.0, ny + nh / 2.0, "RECOMENDADO", theme::VERDE);
+        } else if !p.recomendado() {
+            theme::etiqueta(gfx, r.x + 44.0 + tw + 10.0, ny + nh / 2.0, "NÃO RECOMENDADO", theme::AMARELO);
         }
-        // A descrição quebra em até duas linhas em vez de ser cortada.
-        let dx = r.x + r.w * 0.42;
-        let dw = r.direita() - dx - 16.0;
-        let alt = gfx.altura_paragrafo(p.descricao(), Estilo::Pequeno, dw).min(r.h - 8.0);
-        gfx.paragrafo(p.descricao(), Estilo::Pequeno, Ret::new(dx, r.centro_y() - alt / 2.0, dw, alt + 2.0), theme::TEXTO_DIM);
+        // A descrição quebra linha em vez de ser cortada.
+        let dy = if embaixo { r.y + 27.0 } else { r.centro_y() - alt.min(r.h - 8.0) / 2.0 };
+        gfx.paragrafo(p.descricao(), Estilo::Pequeno, Ret::new(dx, dy, dw, alt + 2.0), theme::TEXTO_DIM);
         alvos.push(Alvo { r, acao: Acao::AplicarPerfil(p), focavel: true });
-        y += 56.0;
+        y = r.baixo() + 6.0;
     }
 }
 
+/// No Linux, a etapa 3 é o Proton: o launcher baixa, confere e prepara.
+#[cfg(not(windows))]
 fn etapa_componentes(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alvos: &mut Vec<Alvo>) {
+    use crate::proton::Estado as Proton;
+    let mut y = cabecalho(
+        gfx,
+        x,
+        y,
+        w,
+        "Preparar o Proton",
+        "O jogo é de Windows e roda no Linux pelo Proton. O launcher baixa dos endereços oficiais, confere cada arquivo e guarda tudo numa pasta só dele, sem senha de administrador.",
+    );
+    let Some(ex) = &est.exame else {
+        item(gfx, est, alvos, x, y, w, NivelSaude::Aviso, "Conferindo a sua placa…", None);
+        return;
+    };
+    let pronto = ex.proton == Proton::Pronto;
+    botao(gfx, est, alvos, Ret::new(x, y, 220.0, 42.0), ic::BAIXAR, "Preparar agora", EstiloBotao::Principal, Acao::PrepararProton, pronto || est.ocupado() || !ex.sistema.is_empty());
+    y += 58.0;
+    y = match &ex.proton {
+        Proton::Pronto => item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Proton pronto para usar", None),
+        Proton::Falta(f) => item(gfx, est, alvos, x, y, w, NivelSaude::Aviso, &format!("Falta preparar {} item(ns) do Proton", f.len()), None),
+    };
+    for t in &ex.sistema {
+        y = item(gfx, est, alvos, x, y, w, NivelSaude::Erro, t, Some(("Conferir", Acao::Examinar)));
+    }
+    y = if est.foto.motor_ok {
+        item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Motor do jogo (larp.exe) instalado", None)
+    } else {
+        item(gfx, est, alvos, x, y, w, NivelSaude::Erro, "Motor do jogo (larp.exe) não encontrado: rode o instalador de novo", None)
+    };
+    let _ = match &ex.placa {
+        Ok(t) if t.radv => item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Driver RADV funcionando na sua placa", None),
+        Ok(_) => item(gfx, est, alvos, x, y, w, NivelSaude::Aviso, "O driver não é o RADV (Mesa), o único que testamos", None),
+        Err(_) => item(gfx, est, alvos, x, y, w, NivelSaude::Erro, "O teste da placa falhou; instale ou atualize o Vulkan do Mesa", None),
+    };
+}
+
+#[cfg(windows)]
+fn etapa_componentes(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alvos: &mut Vec<Alvo>) {
+    use crate::correcao_win::Veredito;
+    if est.foto.hw.vendor == GpuVendor::Nvidia {
+        return etapa_componentes_nvidia(gfx, x, y, w, est, alvos);
+    }
+    let mut y = cabecalho(
+        gfx,
+        x,
+        y,
+        w,
+        "Conferir o seu PC",
+        "O pacote já traz tudo o que o jogo precisa. Aqui o launcher confere os arquivos e mostra os ajustes opcionais para a RX 580.",
+    );
+    let f = &est.foto;
+    y = if f.motor_ok {
+        item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Motor do jogo (larp.exe) instalado", None)
+    } else {
+        item(gfx, est, alvos, x, y, w, NivelSaude::Erro, "Motor do jogo (larp.exe) não encontrado: rode o instalador de novo", None)
+    };
+    y = item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "DittoSR e FSR já vêm no pacote", None);
+    y = match (&f.agility_msg, f.hw.is_windows_10()) {
+        (Err(_), true) => item(gfx, est, alvos, x, y, w, NivelSaude::Erro, "O Windows 10 precisa do Agility SDK da Microsoft", Some(("Baixar", Acao::BaixarAgility))),
+        _ => item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Componentes da Microsoft prontos", None),
+    };
+    let ver = Some(("Ver", Acao::AbaSub(Pagina::Correcoes, 0)));
+    let _ = match est.exame.as_ref().map(|e| &e.janela.veredito) {
+        None => item(gfx, est, alvos, x, y, w, NivelSaude::Aviso, "Conferindo a sua placa…", None),
+        Some(Veredito::Precisa { .. }) => item(gfx, est, alvos, x, y, w, NivelSaude::Aviso, "Opcional: liberar a memória toda da placa para o processador. Leia os riscos antes", ver),
+        Some(Veredito::ReinicioPendente) => item(gfx, est, alvos, x, y, w, NivelSaude::Aviso, "Reinicie o Windows para a correção da memória da placa valer", ver),
+        Some(Veredito::JaFeita | Veredito::NaoPrecisa(_)) => item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Memória da placa: nada a corrigir", ver),
+        Some(Veredito::NaoPode(_)) => item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Memória da placa: a correção não serve para este PC; o jogo funciona sem ela", ver),
+    };
+}
+
+#[cfg(windows)]
+fn etapa_componentes_nvidia(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alvos: &mut Vec<Alvo>) {
     let mut y = cabecalho(
         gfx,
         x,
@@ -251,7 +325,7 @@ fn etapa_componentes(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alvos: &mu
 
     let f = &est.foto;
     if f.motor_ok {
-        let rotulo_ok = if f.motor_amd { "Motor AMD (WIP) instalado" } else { "Motor do jogo (larp.exe) instalado" };
+        let rotulo_ok = if f.motor_amd { "Motor AMD instalado" } else { "Motor do jogo (larp.exe) instalado" };
         y = item(gfx, est, alvos, x, y, w, NivelSaude::Ok, rotulo_ok, None);
     } else {
         y = item(gfx, est, alvos, x, y, w, NivelSaude::Erro, "Motor do jogo (larp.exe) não encontrado", Some(("Baixar motor", Acao::BaixarMotor)));
@@ -290,19 +364,12 @@ fn etapa_shaders(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alvos: &mut Ve
         y,
         w,
         "Preparar os shaders (recomendado)",
-        "Na primeira vez o jogo precisa traduzir os shaders do console para a sua placa. Fazendo isso agora (uns 6 minutos), as travadinhas somem quando você começar a jogar.",
+        "Na primeira vez o jogo precisa traduzir os shaders do console para a sua placa. Fazendo isso agora (alguns minutos), o jogo trava bem menos quando você começar a jogar.",
     );
     let c = &est.foto.cache;
-    let pronto = c.shaders_count > 100 || c.pipelines_count > 0;
+    let pronto = c.prontos;
     let texto = if pronto {
-        let mut partes = Vec::new();
-        if c.shaders_count > 0 {
-            partes.push(format!("{} shaders", c.shaders_count));
-        }
-        if c.pipelines_count > 0 {
-            partes.push(format!("{} arquivo(s) de pipeline", c.pipelines_count));
-        }
-        format!("Prontos: {} ({} MB no cache)", partes.join(" e "), c.size_mb)
+        format!("Prontos: {} shaders e {} pipelines ({} MB no cache)", c.shaders_count, c.pipelines_count, c.size_mb)
     } else {
         "Ainda não preparados".to_owned()
     };
@@ -322,10 +389,10 @@ fn etapa_pronto(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alvos: &mut Vec
     let mut y = cabecalho(gfx, x, y, w, "Tudo certo!", "Confira o resumo. Quando quiser, é só clicar em Concluir e jogar.");
     let f = &est.foto;
     let heap_ok = f.hw.vendor != GpuVendor::Nvidia || matches!(f.hw.shader_heap, ShaderHeapStatus::Configurado(_));
-    let shaders_ok = f.cache.shaders_count > 100 || f.cache.pipelines_count > 0;
+    let shaders_ok = f.cache.prontos;
     let perfil = format!(
-        "Perfil {} · {} · {}",
-        Perfil::from_id(&est.cfg.perfil).titulo_curto(),
+        "Modo {} · {} · {}",
+        Perfil::from_id(&est.cfg.perfil).titulo(),
         super::opcoes::rotulo_atual(&est.cfg, "resolution"),
         super::opcoes::rotulo_atual(&est.cfg, "frame_rate")
     );

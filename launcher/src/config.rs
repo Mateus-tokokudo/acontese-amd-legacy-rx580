@@ -15,11 +15,23 @@ pub struct Launcher {
     pub logs_dir: String,
     pub capa: String,
     pub wizard_done: bool,
+    /// A última versão em que a pessoa leu o aviso de que o port é gratuito.
+    pub aviso_visto: String,
     pub modo_avancado: bool,
 
     // Idioma, Perfil e Console
+    /// O idioma do lançador; vazio = o do sistema. Trocar pelo seletor muda também o do motor (`language`).
+    pub idioma: String,
     pub language: String,
     pub perfil: String,
+    /// As correções de imagem além da água: reflexo da pintura, luz dentro dos cômodos e detalhe das árvores de longe.
+    pub correcoes: bool,
+    /// A 2ª área de sombra: sombras em árvores de longe, por 1 a 2 FPS.
+    pub sombra_extra: bool,
+    /// O mod menu, se a DLL dele estiver no pacote.
+    pub mod_menu: bool,
+    /// Windows: usar o driver RADV só no processo do jogo (experimental). No Linux ele já é o driver do sistema.
+    pub radv: bool,
     pub console: String,
     pub stream_budget: String,
     pub card_budget: String,
@@ -103,15 +115,21 @@ impl Default for Launcher {
             game_dir: String::new(),
             engine: base.join("engine").join("larp.exe").to_string_lossy().into_owned(),
             engine_channel: "auto".to_owned(),
-            data_dir: base.join("data").to_string_lossy().into_owned(),
-            cache_dir: base.join("cache").to_string_lossy().into_owned(),
-            logs_dir: base.join("logs").to_string_lossy().into_owned(),
+            data_dir: dados_dir().join("data").to_string_lossy().into_owned(),
+            cache_dir: dados_dir().join("cache").to_string_lossy().into_owned(),
+            logs_dir: dados_dir().join("logs").to_string_lossy().into_owned(),
             capa: String::new(),
             wizard_done: false,
+            aviso_visto: String::new(),
             modo_avancado: false,
 
+            idioma: String::new(),
             language: "pt-BR".to_owned(),
             perfil: "auto".to_owned(),
+            correcoes: true,
+            sombra_extra: false,
+            mod_menu: false,
+            radv: false,
             console: "series-x".to_owned(),
             stream_budget: "default".to_owned(),
             card_budget: "default".to_owned(),
@@ -182,7 +200,22 @@ impl Default for Launcher {
     }
 }
 
+/// A pasta em que o instalador vai pôr (ou acabou de pôr) o lançador: enquanto ele roda, vale no lugar da pasta do
+/// executável, que é a de downloads.
+static INSTALACAO: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+pub fn usar_pasta(destino: &Path) {
+    *INSTALACAO.lock().unwrap_or_else(|e| e.into_inner()) = Some(destino.to_path_buf());
+}
+
+fn instalacao() -> Option<PathBuf> {
+    INSTALACAO.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 pub fn exe_dir() -> PathBuf {
+    if let Some(p) = instalacao() {
+        return p;
+    }
     std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
@@ -190,7 +223,8 @@ pub fn exe_dir() -> PathBuf {
 }
 
 pub const NOME_EXE: &str = concat!(env!("CARGO_BIN_NAME"), ".exe");
-const NOME_TOML: &str = "AconteseAMDLegacy.toml";
+/// Um arquivo por sistema: quem tem Windows e Linux no mesmo PC pode usar a mesma pasta do jogo nos dois.
+const NOME_TOML: &str = if cfg!(windows) { "AconteseAMDLegacy.toml" } else { "AconteseAMDLegacy-linux.toml" };
 const TOML_LEGADO: &str = "AconteseNvidia.toml";
 
 /// Subpasta, ao lado do executável, com o motor, a calibração e os dados do lançador.
@@ -200,7 +234,10 @@ pub const PASTA_BASE: &str = "AconteseAMDLegacy";
 /// pasta do executável (pacotes até a 0.2.0). Com a subpasta, extrair o ZIP na pasta do jogo não mistura saves,
 /// caches e logs com a pasta `data` do jogo.
 pub fn base_dir() -> PathBuf {
-    base_em(&exe_dir())
+    match instalacao() {
+        Some(p) => p.join(PASTA_BASE),
+        None => base_em(&exe_dir()),
+    }
 }
 
 fn base_em(pasta_exe: &Path) -> PathBuf {
@@ -208,12 +245,24 @@ fn base_em(pasta_exe: &Path) -> PathBuf {
     if sub.is_dir() { sub } else { pasta_exe.to_path_buf() }
 }
 
+/// Onde ficam toml, data, cache e logs: a pasta de trabalho; no Linux, a do usuário se ela estiver num disco do Windows.
+pub fn dados_dir() -> PathBuf {
+    #[cfg(windows)]
+    return base_dir();
+    #[cfg(not(windows))]
+    return crate::proton::pasta_dados(&base_dir());
+}
+
 pub fn file() -> PathBuf {
-    base_dir().join(NOME_TOML)
+    dados_dir().join(NOME_TOML)
 }
 
 impl Launcher {
     pub fn load() -> Self {
+        let dados = dados_dir();
+        if dados != base_dir() {
+            return Self::carregar_da_pasta(&dados);
+        }
         Self::carregar(&exe_dir())
     }
 
@@ -260,21 +309,27 @@ impl Launcher {
     fn carregar_toml(texto: &str) -> Self {
         let mut cfg = Self::default();
         cfg.apply_toml(texto);
-        // Usa o perfil RX 580 Qualidade (1080p) em instalações novas e migra os presets antigos, inclusive o
-        // "Onda 2" de 720p que ele substitui.
-        if matches!(
-            cfg.perfil.as_str(),
-            "auto" | "rx580" | "rx580_o2_qualidade" | "vram8" | "vram12" | "vram16" | "max_fps"
-        ) {
-            crate::profiles::aplicar(&mut cfg, crate::profiles::Perfil::Rx580Qualidade, None);
+        // Instalação nova ou de versão anterior: aplica o modo que substitui o perfil antigo.
+        if let Some(novo) = crate::profiles::Perfil::de_versao_anterior(&cfg.perfil) {
+            crate::profiles::aplicar(&mut cfg, novo);
             cfg.perfil_migrado = true;
+        }
+        // Antes da 0.4.0 o lançador só tinha português: na primeira vez, ele e o motor passam ao idioma do sistema.
+        if cfg.idioma.is_empty() {
+            cfg.definir_idioma(crate::i18n::do_sistema());
         }
         cfg
     }
 
+    /// O idioma do lançador e o do motor (menu F10, avisos), juntos.
+    pub fn definir_idioma(&mut self, tag: &str) {
+        self.idioma = tag.to_owned();
+        self.language = tag.to_owned();
+    }
+
     /// Confere se dá para gravar na pasta de trabalho; o erro já orienta quem extraiu numa pasta protegida.
     pub fn conferir_gravacao() -> Result<(), String> {
-        conferir_gravacao_em(&base_dir())
+        conferir_gravacao_em(&dados_dir())
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -298,7 +353,7 @@ impl Launcher {
     }
 
     pub fn engine_path(&self) -> PathBuf {
-        resolve_path(&self.engine, Self::engine_nvidia_padrao())
+        resolve_path(&base_dir(), &self.engine, Self::engine_nvidia_padrao())
     }
 
     /// Escolhe `engine\amd\larp.exe` ou `engine\larp.exe` automaticamente pela GPU
@@ -341,15 +396,22 @@ impl Launcher {
     }
 
     pub fn data_path(&self) -> PathBuf {
-        resolve_path(&self.data_dir, base_dir().join("data"))
+        resolve_path(&dados_dir(), &self.data_dir, dados_dir().join("data"))
     }
 
     pub fn cache_path(&self) -> PathBuf {
-        resolve_path(&self.cache_dir, base_dir().join("cache"))
+        let p = self.cache_do_driver_amd();
+        // Cada driver tem o seu: os shaders compilados por um não servem ao outro.
+        if cfg!(windows) && self.radv { p.with_file_name("cache-radv") } else { p }
+    }
+
+    /// A pasta de cache normal, seja qual for o driver escolhido agora.
+    pub fn cache_do_driver_amd(&self) -> PathBuf {
+        resolve_path(&dados_dir(), &self.cache_dir, dados_dir().join("cache"))
     }
 
     pub fn logs_path(&self) -> PathBuf {
-        resolve_path(&self.logs_dir, base_dir().join("logs"))
+        resolve_path(&dados_dir(), &self.logs_dir, dados_dir().join("logs"))
     }
 
     pub fn to_toml(&self) -> String {
@@ -372,17 +434,24 @@ impl Launcher {
         push_str(&mut out, "game_dir", &self.game_dir);
         // Os caminhos de dentro da pasta de trabalho ficam relativos, para ela poder mudar de lugar.
         let base = base_dir();
+        let dados = dados_dir();
         push_str(&mut out, "engine", &relativo_a(&base, &self.engine));
         push_str(&mut out, "engine_channel", &self.engine_channel);
-        push_str(&mut out, "data_dir", &relativo_a(&base, &self.data_dir));
-        push_str(&mut out, "cache_dir", &relativo_a(&base, &self.cache_dir));
-        push_str(&mut out, "logs_dir", &relativo_a(&base, &self.logs_dir));
+        push_str(&mut out, "data_dir", &relativo_a(&dados, &self.data_dir));
+        push_str(&mut out, "cache_dir", &relativo_a(&dados, &self.cache_dir));
+        push_str(&mut out, "logs_dir", &relativo_a(&dados, &self.logs_dir));
         push_str(&mut out, "capa", &self.capa);
         push_bool(&mut out, "wizard_done", self.wizard_done);
+        push_str(&mut out, "aviso_visto", &self.aviso_visto);
         push_bool(&mut out, "modo_avancado", self.modo_avancado);
 
+        push_str(&mut out, "idioma", &self.idioma);
         push_str(&mut out, "language", &self.language);
         push_str(&mut out, "perfil", &self.perfil);
+        push_bool(&mut out, "correcoes", self.correcoes);
+        push_bool(&mut out, "sombra_extra", self.sombra_extra);
+        push_bool(&mut out, "mod_menu", self.mod_menu);
+        push_bool(&mut out, "radv", self.radv);
         push_str(&mut out, "console", &self.console);
         push_str(&mut out, "stream_budget", &self.stream_budget);
         push_str(&mut out, "card_budget", &self.card_budget);
@@ -484,10 +553,16 @@ impl Launcher {
         if let Some(v) = get_s("logs_dir") { self.logs_dir = v; }
         if let Some(v) = get_s("capa") { self.capa = v; }
         if let Some(v) = get_b("wizard_done") { self.wizard_done = v; }
+        if let Some(v) = get_s("aviso_visto") { self.aviso_visto = v; }
         if let Some(v) = get_b("modo_avancado") { self.modo_avancado = v; }
 
         if let Some(v) = get_s("language") { self.language = v; }
+        if let Some(v) = get_s("idioma") { self.idioma = v; }
         if let Some(v) = get_s("perfil") { self.perfil = v; }
+        if let Some(v) = get_b("correcoes") { self.correcoes = v; }
+        if let Some(v) = get_b("sombra_extra") { self.sombra_extra = v; }
+        if let Some(v) = get_b("mod_menu") { self.mod_menu = v; }
+        if let Some(v) = get_b("radv") { self.radv = v; }
         if let Some(v) = get_s("console") { self.console = v; }
         if let Some(v) = get_s("stream_budget") { self.stream_budget = v; }
         if let Some(v) = get_s("card_budget") { self.card_budget = v; }
@@ -573,13 +648,13 @@ impl Launcher {
     }
 }
 
-fn resolve_path(raw: &str, fallback: PathBuf) -> PathBuf {
+fn resolve_path(base: &Path, raw: &str, fallback: PathBuf) -> PathBuf {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return fallback;
     }
     let p = PathBuf::from(trimmed);
-    if p.is_absolute() { p } else { base_dir().join(p) }
+    if p.is_absolute() { p } else { base.join(p) }
 }
 
 fn relativo_a(base: &Path, raw: &str) -> String {
@@ -593,7 +668,7 @@ fn conferir_gravacao_em(pasta: &Path) -> Result<(), String> {
     let teste = pasta.join(format!(".gravacao-{}.tmp", std::process::id()));
     std::fs::write(&teste, b"ok").map_err(|e| {
         format!(
-            "Não dá para gravar em:\n{}\n({e})\n\nAs configurações e os saves ficam nessa pasta. Extraia o pacote numa pasta em que a sua conta possa gravar e escolha a pasta do jogo no assistente.",
+            "Não dá para gravar em:\n{}\n({e})\n\nAs configurações e os saves ficam nessa pasta. Instale de novo e escolha uma pasta em que a sua conta possa gravar.",
             pasta.display()
         )
     })?;
@@ -695,6 +770,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "compara caminhos com a barra do Windows")]
     fn toml_round_trip_preserves_fields() {
         let mut cfg = Launcher::default();
         cfg.game_dir = r"G:\Games\Title 1.0.2.1".to_owned();
@@ -718,7 +794,7 @@ mod tests {
         let mut restored = Launcher::default();
         restored.apply_toml(&serialized);
         // Os caminhos da pasta de trabalho voltam relativos e apontam para o mesmo lugar.
-        assert_eq!(restored.engine, r"engine\larp.exe");
+        assert_eq!(Path::new(&restored.engine), Path::new("engine").join("larp.exe"));
         assert_eq!((restored.data_dir.as_str(), restored.cache_dir.as_str(), restored.logs_dir.as_str()), ("data", "cache", "logs"));
         assert_eq!(restored.engine_path(), cfg.engine_path());
         assert_eq!(restored.data_path(), cfg.data_path());
@@ -728,6 +804,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "compara caminhos com a barra do Windows")]
     fn so_o_que_esta_na_pasta_de_trabalho_vira_relativo() {
         let base = Path::new(r"D:\Jogos\GTA\AconteseAMDLegacy");
         assert_eq!(relativo_a(base, r"D:\Jogos\GTA\AconteseAMDLegacy\data"), "data");
@@ -820,12 +897,13 @@ vehicle_auto_center = false\r\n";
     }
 
     #[test]
-    fn carregamento_aplica_rx580_e_preserva_ajustes_manuais() {
-        for perfil in ["", "auto", "rx580", "rx580_o2_qualidade", "vram8", "vram12", "vram16", "max_fps"] {
+    fn carregamento_migra_perfis_antigos_e_preserva_ajustes_manuais() {
+        for perfil in ["", "auto", "rx580", "rx580_o2_qualidade", "rx580_qualidade_1080p", "vram8", "vram12", "vram16", "max_fps"] {
             let texto = if perfil.is_empty() { String::new() } else { format!("perfil = '{perfil}'\n") };
             let cfg = Launcher::carregar_toml(&texto);
             assert!(cfg.perfil_migrado, "{perfil}");
-            assert_eq!(cfg.perfil, "rx580_qualidade_1080p", "{perfil}");
+            assert_eq!(cfg.perfil, "balanceado", "{perfil}");
+            assert!(cfg.correcoes, "{perfil}");
             assert_eq!(cfg.resolution, "1920x1080", "{perfil}");
             assert_eq!(cfg.stream_budget, "3000", "{perfil}");
             assert_eq!(cfg.upscaler, "dittosr", "{perfil}");
@@ -833,9 +911,14 @@ vehicle_auto_center = false\r\n";
             assert_eq!(cfg.frame_generation, "off", "{perfil}");
         }
         let d = Launcher::carregar_toml("perfil = 'rx580_o3_desempenho'\nresolution = '1280x720'\n");
-        assert!(!d.perfil_migrado);
-        assert_eq!(d.perfil, "rx580_o3_desempenho");
-        assert_eq!(d.resolution, "1280x720");
+        assert!(d.perfil_migrado && !d.correcoes);
+        assert_eq!(d.perfil, "desempenho");
+        assert_eq!(d.resolution, "1920x1080");
+        // O que já é desta versão não é refeito.
+        let q = Launcher::carregar_toml("perfil = 'qualidade'\nupscaler_mode = 'quality'\nidioma = 'fr'\nlanguage = 'de'\n");
+        assert!(!q.perfil_migrado);
+        assert_eq!((q.perfil.as_str(), q.upscaler_mode.as_str()), ("qualidade", "quality"));
+        assert_eq!((q.idioma.as_str(), q.language.as_str()), ("fr", "de"));
         let cfg = Launcher::carregar_toml("perfil = 'custom'\nresolution = '1600x900'\n");
         assert_eq!(cfg.perfil, "custom");
         assert_eq!(cfg.resolution, "1600x900");
