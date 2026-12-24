@@ -66,7 +66,7 @@ O lançador confere a sua placa e só oferece o que se aplica a ela. Nada é fei
 
 RX 580 2048SP de 8 GB, 1080p, geração de quadros desligada:
 
-- **Linux, 0.4.1** (24/12/2026): no modo Balanceado, **26 a 28 FPS** na cidade, na rua, na varanda e na praia. Na cidade, o modo Desempenho fica em cerca de 29 e o Qualidade, em 24. Com o driver do sistema no lugar do ajustado, o Balanceado cai para cerca de 22.
+- **Linux, 0.4.1** (24/12/2026): no modo Balanceado, **26 a 30 FPS** na maior parte do tempo (30 é o limite), com quedas para 20 a 25 nos trechos mais pesados. Com o personagem parado na cidade, o modo Desempenho fica em cerca de 29 e o Qualidade, em 24. Com o driver do sistema no lugar do ajustado, o Balanceado cai para cerca de 22.
 - **Linux, 0.4.0** (modo Balanceado): cerca de 17 a 19 FPS na cidade.
 - **Windows, driver da AMD** (0.3.0): cerca de **15 FPS** na cidade e na praia.
 - **Windows, RADV com os 8 GB liberados** (0.4.0): em jogo livre ficou de 17 a 19% acima do driver da AMD em cenas de peso parecido. É um indício, não uma medida controlada.
