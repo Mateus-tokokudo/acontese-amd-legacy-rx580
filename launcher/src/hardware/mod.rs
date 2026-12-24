@@ -10,6 +10,8 @@ mod linux;
 use linux as plataforma;
 
 pub use plataforma::{consultar_temp_gpu, detectar};
+#[cfg(not(windows))]
+pub use plataforma::{device_id, driver_do_sistema};
 #[cfg(windows)]
 pub use plataforma::{consultar_nv_profile, placa_e_driver};
 

@@ -1,5 +1,37 @@
 # Histórico de alterações
 
+## 0.4.1
+
+Por enquanto só para Linux. No Windows, continue na 0.4.0.
+
+### Motor
+
+- **Mais FPS com a mesma imagem.** Os shaders usam as contas de 16 bits e o produto próprios da placa (`LARP_F16_NATIVE`, `LARP_LEGACY_NATIVE`, `LARP_GCN_FLOAT`), quando o driver os aceita. A geometria vai em lotes maiores (`LARP_MESH_IB=4x64`, `LARP_MESH_SOFT=1`), e a gravação dos comandos foi dividida entre mais núcleos do processador (`LARP_SUBRENDER_WORKERS`, `LARP_SUBRENDER_ASYNC`, `LARP_SUBRENDER_EARLY`).
+- **Trabalho em paralelo na placa.** O céu, as sombras e a névoa são calculados na fila de computação, ao lado do resto do quadro (`LARP_ASYNC_COMPUTE`, `LARP_ASYNC_PASS`, `LARP_FOG_EARLY`).
+- A água é desenhada depois do que a esconde (`LARP_LATE_WATER=1`).
+- Trocar o modo de imagem no menu F10 não enche mais a memória da placa. Antes, o jogo podia cair depois de algumas trocas.
+- Se o jogo congelar, o motor grava no registro onde cada parte parou (`LARP_STALL_S=8`).
+
+### Lançador
+
+- **Driver ajustado para a RX 580 no Linux.** É o RADV do Mesa 26.3.3 com as nossas mudanças, usado só no processo do jogo: nada é instalado no sistema. Vem ligado na RX 580 2048SP (`6FDF`), a placa em que foi testado. Nas outras RX 580 (`67DF`) dá para ligar em Compatibilidade. O lançador testa o driver na placa antes de cada partida e volta ao do sistema se ele falhar, se a placa cair ou se o PC parar com o jogo aberto. O código está em `third_party/mesa`.
+- **O que faltar no sistema, o lançador instala (Linux):** o Mesa (o driver Vulkan da AMD), o Python, o `curl`, o `tar` e o `xz`. Ele usa o gerenciador de pacotes da distribuição, e a senha é pedida numa janela do próprio sistema: o lançador nunca a vê. Se nada faltar, nenhuma senha é pedida. Conferido em Ubuntu 22.04 e 24.04, Debian 12 e 13, Fedora, Arch e openSUSE. Nos sistemas que não deixam instalar assim, como Bazzite e SteamOS, ele diz o que falta.
+- **Trabalho em paralelo na placa**, em Gráficos: ligado no Linux, desligado no Windows, onde ainda não foi testado.
+- **Sombras completas** em todos os modos, com duas áreas: nítida de perto e com as árvores de longe. Dá para desligar em Gráficos. Quem vem da 0.4.0 passa a ter as duas.
+- A lista de gráficos para **Preparar shaders** foi de 3.285 para 5.849 itens: menos travadinhas ao ver algo pela primeira vez.
+
+### Ao atualizar da 0.4.0
+
+- Rode o instalador novo por cima. Saves, configurações e mod menu ficam.
+- A primeira partida prepara os shaders de novo, uma vez só.
+
+### Limitações conhecidas
+
+- O jogo foi testado em uma placa só, a RX 580 2048SP de 8 GB, no CachyOS. Nas outras distribuições conferimos a instalação e a abertura do driver na placa, não uma partida. O driver ajustado não foi testado na RX 580 de 2304SP.
+- Com o OBS gravando ou transmitindo, o jogo perde alguns FPS.
+- Trocar o upscaling pelo F10 durante uma tela de carregamento pode derrubar o jogo. Troque com o jogo já aberto.
+- O vidro da frente do aquário aparece rosado, e carros muito distantes usam modelos simples.
+
 ## 0.4.0
 
 ### Lançador

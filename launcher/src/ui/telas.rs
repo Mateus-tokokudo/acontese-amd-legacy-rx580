@@ -893,7 +893,7 @@ fn graficos(l: &mut L) {
             l.secao(ic::ESTRELA, "Correções de imagem", 3);
             l.linha("Água", "Tira as pontas verdes e acerta a luz da água. Vale em todos os modos", Some(("SEMPRE LIGADA", theme::VERDE)), 0.0);
             l.tog("Pintura, cômodos e árvores", "Carros sem manchas no reflexo, luz certa dentro das casas e palmeiras nítidas de longe", "correcoes", correcoes, None);
-            l.tog("Sombras de longe", "Uma 2ª área de sombra, com sombra em árvores distantes. Custa de 1 a 2 FPS", "sombra_extra", sombra, Some(("OPCIONAL", theme::AMARELO)));
+            l.tog("Sombras completas", "Duas áreas de sombra: nítida de perto e com árvores de longe. Desligar rende de 1 a 2 FPS, mas a sombra fica pior", "sombra_extra", sombra, Some(("RECOMENDADO", theme::VERDE)));
             l.fim_secao();
             l.secao(ic::MONITOR, "Tela", 6);
             l.seg("Console de referência", "Series S é mais leve; Series X tem qualidade completa e Ray Tracing", "console", None);
@@ -903,7 +903,10 @@ fn graficos(l: &mut L) {
             l.seg("Limite de FPS", "Meta de quadros por segundo", "frame_rate", None);
             l.seg("Intervalo de sincronização", "Sincronização vertical quando FPS estiver livre (sync_interval)", "sync_interval", None);
             l.fim_secao();
-            l.secao(ic::VELOCIDADE, "Memória de vídeo", 3);
+            l.secao(ic::VELOCIDADE, "Placa de vídeo", 4);
+            let fila = l.est.cfg.fila_paralela;
+            let etiqueta = if cfg!(windows) { ("EXPERIMENTAL", theme::AMARELO) } else { ("RECOMENDADO", theme::VERDE) };
+            l.tog("Trabalho em paralelo na placa", "Calcula o céu, as sombras e a névoa ao lado do resto do quadro. Desligue se a imagem ficar errada ou o jogo travar", "fila_paralela", fila, Some(etiqueta));
             l.sel("Orçamento de streaming", "Menos memória para placas de 8 a 12 GB (Padrão = o do console)", "stream_budget", None);
             l.sel("Orçamento da placa (VRAM)", "Limite de memória de vídeo visível ao gerenciador do LARP", "card_budget", None);
             l.seg("Detalhe das texturas", "Médio economiza cerca de 75% de memória de vídeo", "texture_detail", None);

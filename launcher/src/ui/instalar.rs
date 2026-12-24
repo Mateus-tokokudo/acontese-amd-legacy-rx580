@@ -203,9 +203,12 @@ fn componentes(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, i: &Inst, alvos:
         y += 27.0;
     }
     #[cfg(not(windows))]
-    for t in est.exame.iter().flat_map(|e| &e.sistema).take(1) {
-        theme::item_check(gfx, x + 4.0, y, w - 8.0, NivelSaude::Erro, t);
-        y += 27.0;
+    if let Some(s) = est.exame.as_ref().map(|e| &e.sistema) {
+        let senha = (!s.instalar.is_empty()).then(|| (NivelSaude::Aviso, format!("O sistema vai pedir a sua senha para instalar: {}", s.pacotes)));
+        if let Some((nivel, t)) = s.impede.first().map(|t| (NivelSaude::Erro, t.clone())).or(senha) {
+            theme::item_check(gfx, x + 4.0, y, w - 8.0, nivel, &t);
+            y += 27.0;
+        }
     }
     y += 10.0;
     y = opcao(

@@ -5,7 +5,7 @@
 //! durante o uso, o lançador volta sozinho para o driver da AMD.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::Teste;
 
@@ -143,32 +143,9 @@ pub fn ambiente(engine_dir: &Path, cache_dir: &Path) -> Vec<(String, String)> {
     v
 }
 
-/// Testa o driver num processo separado, para uma queda dele não derrubar o lançador.
+/// Testa o driver na placa, como o jogo o abriria.
 pub fn testar_na_placa(engine_dir: &Path) -> Result<Teste, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let saida = std::env::temp_dir().join(format!("acontese_vulkan_{}.txt", std::process::id()));
-    let _ = std::fs::remove_file(&saida);
-    let mut cmd = std::process::Command::new(exe);
-    cmd.arg("--testar-vulkan").arg(&saida).envs(ambiente_do_driver(engine_dir));
-    let mut filho = crate::sistema::sem_janela(&mut cmd).spawn().map_err(|e| format!("não deu para abrir o teste: {e}"))?;
-    let inicio = Instant::now();
-    let fim = loop {
-        match filho.try_wait().map_err(|e| e.to_string())? {
-            Some(s) => break s,
-            None if inicio.elapsed() > Duration::from_secs(30) => {
-                let _ = filho.kill();
-                let _ = filho.wait();
-                return Err("o teste não terminou em 30 segundos".to_owned());
-            }
-            None => std::thread::sleep(Duration::from_millis(50)),
-        }
-    };
-    let texto = std::fs::read_to_string(&saida).unwrap_or_default();
-    let _ = std::fs::remove_file(&saida);
-    if texto.is_empty() {
-        return Err(format!("o driver caiu durante o teste ({fim})"));
-    }
-    let t = ler_teste(&texto)?;
+    let t = super::testar_a_parte(ambiente_do_driver(engine_dir))?;
     if !t.radv {
         return Err(format!("o Windows abriu outro driver ({})", t.driver));
     }
@@ -176,21 +153,6 @@ pub fn testar_na_placa(engine_dir: &Path) -> Result<Teste, String> {
         return Err(format!("resposta inesperada da placa ({:04X}, {} MB)", t.device_id, t.memoria_mb));
     }
     Ok(t)
-}
-
-fn ler_teste(texto: &str) -> Result<Teste, String> {
-    let mut linhas = texto.lines();
-    if linhas.next() != Some("ok") {
-        return Err(linhas.next().unwrap_or("sem resposta do driver").to_owned());
-    }
-    let campo = |k: &str| texto.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).unwrap_or_default().to_owned();
-    Ok(Teste {
-        placa: campo("placa"),
-        driver: campo("driver"),
-        device_id: u32::from_str_radix(&campo("id"), 16).unwrap_or(0),
-        radv: campo("radv") == "true",
-        memoria_mb: campo("memoria_mb").parse().unwrap_or(0),
-    })
 }
 
 /// Deixa ao lado do motor o `d3d12core.dll` do driver escolhido: com o RADV, a variante que libera as baricêntricas, que
@@ -321,10 +283,10 @@ mod tests {
 
     #[test]
     fn le_a_resposta_do_teste() {
-        let t = ler_teste("ok\nplaca=RX 580\ndriver=radv\nid=6FDF\nradv=true\nmemoria_mb=8192\n").unwrap();
+        let t = super::super::ler_teste("ok\nplaca=RX 580\ndriver=radv\nid=6FDF\nradv=true\nmemoria_mb=8192\nf16=true\n").unwrap();
         assert_eq!((t.device_id, t.radv, t.memoria_mb), (0x6FDF, true, 8192));
-        assert_eq!(ler_teste("erro\nsem placa\n").unwrap_err(), "sem placa");
-        assert!(ler_teste("").is_err());
+        assert_eq!(super::super::ler_teste("erro\nsem placa\n").unwrap_err(), "sem placa");
+        assert!(super::super::ler_teste("").is_err());
     }
 
     #[test]

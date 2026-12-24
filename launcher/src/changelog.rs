@@ -33,6 +33,20 @@ pub struct VersaoNotas {
 
 pub const HISTORICO: &[VersaoNotas] = &[
     VersaoNotas {
+        versao: "v0.4.1",
+        data: "24/12/2026",
+        titulo: "Mais FPS na RX 580 e driver ajustado no Linux",
+        itens: &[
+            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Motor novo: mais FPS na RX 580 com a mesma imagem." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Linux: driver ajustado para a RX 580, usado só pelo jogo. Já vem ligado na 2048SP; nas outras RX 580, ligue em Compatibilidade." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Trabalho em paralelo na placa: céu, sombras e névoa calculados ao lado do resto do quadro. Dá para desligar em Gráficos." },
+            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Sombras completas em todos os modos: nítidas de perto e com as árvores de longe." },
+            ItemMudanca { tag: TagMudanca::Correcao, texto: "Trocar o modo de imagem no menu F10 não enche mais a memória da placa." },
+            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Se o jogo congelar, o registro agora mostra onde cada parte parou." },
+            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Quem vem da v0.4.0: a primeira partida prepara os shaders de novo, uma vez só." },
+        ],
+    },
+    VersaoNotas {
         versao: "v0.4.0",
         data: "23/12/2026",
         titulo: "Linux, 4 modos de gráfico e 7 idiomas",

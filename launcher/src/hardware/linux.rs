@@ -63,12 +63,22 @@ fn versao_mesa() -> String {
         .unwrap_or_default()
 }
 
+/// O driver do sistema: `RADV, Mesa <versão>`.
+pub fn driver_do_sistema() -> String {
+    static MESA: OnceLock<String> = OnceLock::new();
+    MESA.get_or_init(versao_mesa).clone()
+}
+
+/// O código PCI da placa (0 se não achou).
+pub fn device_id() -> u32 {
+    placa().and_then(|(d, _)| hexa(d.join("device"))).unwrap_or(0)
+}
+
 pub fn detectar(_engine: &Path, _logs_dir: &Path) -> HardwareInfo {
     let achada = placa();
     let id = |campo: &str| achada.and_then(|(d, _)| hexa(d.join(campo))).unwrap_or(0);
     let (fabricante, device_id) = (id("vendor"), id("device"));
     let vendor = GpuVendor::do_pci(fabricante);
-    static MESA: OnceLock<String> = OnceLock::new();
     let ram_kb = ler("/proc/meminfo")
         .and_then(|m| m.lines().find_map(|l| l.strip_prefix("MemTotal:")?.trim().trim_end_matches("kB").trim().parse::<u64>().ok()));
     let distro = ler("/etc/os-release")
@@ -79,7 +89,7 @@ pub fn detectar(_engine: &Path, _logs_dir: &Path) -> HardwareInfo {
         vendor,
         device_id,
         sistema: distro,
-        driver_version: if vendor == GpuVendor::Amd { MESA.get_or_init(versao_mesa).clone() } else { String::new() },
+        driver_version: if vendor == GpuVendor::Amd { driver_do_sistema() } else { String::new() },
         gpu_temp_c: consultar_temp_gpu(),
         vram_mb: achada.map_or(0, |(_, v)| *v),
         ram_total_mb: ram_kb.unwrap_or(0) >> 10,

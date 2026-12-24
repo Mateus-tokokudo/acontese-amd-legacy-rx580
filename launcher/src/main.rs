@@ -162,7 +162,6 @@ fn main() {
     }
 
     if jogar {
-        #[cfg(windows)]
         if let Some(aviso) = launch::conferir_queda_radv(&mut cfg) {
             message_box(aviso);
         }
@@ -280,7 +279,7 @@ fn testar_proton(mut cfg: config::Launcher, saida: &Path) -> i32 {
     anotar(format!("pasta: {}", proton::pasta().display()));
     anotar(format!("dados: {}", config::dados_dir().display()));
     anotar(format!("jogo: {}", cfg.game_dir));
-    anotar(format!("requisitos: {:?}", proton::requisitos()));
+    anotar(format!("requisitos: {:?}", proton::conferir_sistema()));
     anotar(format!("estado antes: {}", nome_estado(&proton::estado())));
     let mut ultimo = (String::new(), 0);
     let resultado = proton::instalar(
@@ -302,6 +301,7 @@ fn testar_proton(mut cfg: config::Launcher, saida: &Path) -> i32 {
         }
     }
     anotar(format!("estado depois: {}", nome_estado(&proton::estado())));
+    let _ = launch::preparar_driver(&cfg, &cfg.engine_dir_for(hardware::GpuVendor::Amd));
     let engine = cfg.engine_path_for(hardware::GpuVendor::Amd);
     let mut cmd = match motor::comando(&cfg, &engine) {
         Ok(c) => c,

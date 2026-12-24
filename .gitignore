@@ -4,6 +4,7 @@
 /third_party/*
 !/third_party/vkd3d-proton/
 !/third_party/mesa-radv-windows/
+!/third_party/mesa/
 
 **/target/
 **/.engineering/

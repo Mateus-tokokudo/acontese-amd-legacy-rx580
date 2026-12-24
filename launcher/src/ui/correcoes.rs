@@ -1,5 +1,5 @@
 //! A página do que este PC precisa para o jogo. No Windows: a janela de 8 GB (mexe no registro) e o driver RADV
-//! (experimental), os dois só com aceite dos riscos. No Linux: o Proton e o teste da placa.
+//! (experimental), os dois só com aceite dos riscos. No Linux: o Proton, o teste da placa e o driver ajustado para a RX 580.
 
 use super::*;
 
@@ -13,7 +13,7 @@ pub struct Exame {
     #[cfg(not(windows))]
     pub proton: crate::proton::Estado,
     #[cfg(not(windows))]
-    pub sistema: Vec<String>,
+    pub sistema: crate::proton::Sistema,
     #[cfg(not(windows))]
     pub placa: Result<crate::radv::Teste, String>,
 }
@@ -41,8 +41,10 @@ pub fn examinar(cfg: &crate::config::Launcher, vendor: GpuVendor) -> Exame {
 }
 
 #[cfg(not(windows))]
-pub fn examinar(_: &crate::config::Launcher, _: GpuVendor) -> Exame {
-    Exame { proton: crate::proton::estado(), sistema: crate::proton::requisitos(), placa: crate::radv::testar() }
+pub fn examinar(cfg: &crate::config::Launcher, _: GpuVendor) -> Exame {
+    // Com o driver ajustado ligado, o teste é nele; se ele não servir, o jogo abre com o do sistema, e é esse que conta.
+    let ajustado = if crate::radv::ligado(cfg) { crate::radv::preparar().ok() } else { None };
+    Exame { proton: crate::proton::estado(), sistema: crate::proton::conferir_sistema(), placa: ajustado.map_or_else(crate::radv::testar, Ok) }
 }
 
 impl L<'_> {
@@ -200,8 +202,10 @@ pub fn pagina(l: &mut L) {
         return;
     };
     let ocupado = l.est.ocupado();
+    let instalar = !ex.sistema.instalar.is_empty();
     let (etiqueta, nivel, frase) = match &ex.proton {
-        _ if !ex.sistema.is_empty() => ("FALTA ALGO NO SISTEMA", NivelSaude::Erro, "Resolva os itens abaixo e confira de novo."),
+        _ if !ex.sistema.impede.is_empty() => ("FALTA ALGO NO SISTEMA", NivelSaude::Erro, "Resolva os itens abaixo e confira de novo."),
+        _ if instalar => ("FALTA INSTALAR", NivelSaude::Aviso, "Falta algo no sistema, e o launcher instala para você: clique em Preparar. O sistema pede a sua senha de administrador numa janela dele."),
         Proton::Pronto => ("TUDO PRONTO", NivelSaude::Ok, "O Proton está instalado e consertado. É só jogar."),
         Proton::Falta(_) => ("FALTA PREPARAR", NivelSaude::Aviso, "O jogo é de Windows e roda no Linux pelo Proton. O launcher baixa, confere e prepara tudo numa pasta só dele, sem senha de administrador."),
     };
@@ -215,7 +219,8 @@ pub fn pagina(l: &mut L) {
         Err(e) => dados.push(("Teste da placa", e.clone())),
     }
     l.resumo(etiqueta, nivel, frase, &dados);
-    let mut itens: Vec<_> = ex.sistema.iter().map(|t| (NivelSaude::Erro, t.clone())).collect();
+    let mut itens: Vec<_> = ex.sistema.impede.iter().map(|t| (NivelSaude::Erro, t.clone())).collect();
+    itens.extend(ex.sistema.instalar.iter().map(|t| (NivelSaude::Aviso, t.clone())));
     if let Proton::Falta(f) = &ex.proton {
         itens.extend(f.iter().map(|t| (NivelSaude::Aviso, (*t).to_owned())));
     }
@@ -225,17 +230,44 @@ pub fn pagina(l: &mut L) {
         Err(_) => itens.push((NivelSaude::Erro, "O teste da placa falhou; instale ou atualize o Vulkan do Mesa".to_owned())),
     }
     l.itens(ic::ESCUDO, "O que o jogo precisa", &itens);
+    driver_ajustado(l);
     l.secao(ic::SYNC, "Proton", 2);
-    let falta = matches!(ex.proton, Proton::Falta(_));
+    let falta = instalar || matches!(ex.proton, Proton::Falta(_));
+    let pacotes = format!("Instala pelo sistema, que pede a sua senha: {}", ex.sistema.pacotes);
     l.acao(
         "Preparar o Proton",
-        "Baixa cerca de 600 MB dos endereços oficiais e confere cada arquivo; continua de onde parou",
+        if instalar { &pacotes } else { "Baixa cerca de 600 MB dos endereços oficiais e confere cada arquivo; continua de onde parou" },
         ic::BAIXAR,
         "Preparar",
         if falta { EstiloBotao::Principal } else { EstiloBotao::Secundario },
         Acao::PrepararProton,
-        ocupado || !falta || !ex.sistema.is_empty(),
+        ocupado || !falta || !ex.sistema.impede.is_empty(),
     );
     l.acao("Conferir de novo", "Olha outra vez o Proton, o sistema e a placa, sem mudar nada", ic::ATUALIZAR, "Conferir", EstiloBotao::Secundario, Acao::Examinar, ocupado);
     l.fim_secao();
+}
+
+/// A chave do driver que vem no pacote e o que ele é.
+#[cfg(not(windows))]
+fn driver_ajustado(l: &mut L) {
+    use crate::radv;
+    l.secao(ic::VELOCIDADE, "Driver da RX 580", 1);
+    if let Some(motivo) = radv::impedimento() {
+        l.linha("Driver ajustado", motivo, Some(("NÃO DISPONÍVEL NESTE PC", theme::AMARELO)), 0.0);
+        l.fim_secao();
+        return;
+    }
+    let etiqueta = if radv::placa_testada() { ("RECOMENDADO", theme::VERDE) } else { ("NÃO TESTADO NESTA PLACA", theme::AMARELO) };
+    l.tog(
+        "Driver ajustado",
+        "O driver do Mesa com as nossas mudanças para a RX 580: mais FPS e menos memória da placa. Só o jogo usa",
+        "driver_ajustado",
+        radv::ligado(&l.est.cfg),
+        Some(etiqueta),
+    );
+    l.fim_secao();
+    if let Some(motivo) = radv::motivo_de_nao_usar(&l.est.cfg) {
+        l.itens(ic::AVISO, "O jogo vai abrir com o driver do sistema", &[(NivelSaude::Aviso, motivo)]);
+    }
+    l.lista(ic::INFO, "Como funciona o driver ajustado", theme::CIANO, radv::como_funciona());
 }

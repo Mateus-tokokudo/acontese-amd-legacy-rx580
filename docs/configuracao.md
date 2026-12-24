@@ -9,6 +9,7 @@ O executável é `AconteseAMDLegacy.exe` no Windows e `AconteseAMDLegacy-linux` 
 | `engine/amd/mods` | Mods em DLL ou ASI, carregados só com a chave **Mod menu** ligada |
 | `data` | Saves e configurações do jogo |
 | `cache` (e `cache-radv`, com o RADV no Windows) | Shaders preparados na sua placa |
+| `engine/amd/radv` | O driver RADV que o lançador pode usar só no jogo. No Linux, a cópia em uso fica em `~/.local/share/AconteseAMDLegacy/driver` |
 | `logs` | Registros da última partida |
 | `saves_prontos` | Os saves que vêm com o lançador |
 | `fundos` | Opcional: imagens PNG ou JPG suas, que entram no rodízio do fundo do lançador |

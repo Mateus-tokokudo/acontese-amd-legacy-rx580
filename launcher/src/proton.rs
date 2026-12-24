@@ -109,9 +109,10 @@ pub fn estado() -> Estado {
 struct Disco {
     tipo: u32,
     livre: u64,
+    so_leitura: bool,
 }
 
-/// `statfs` da glibc em x86_64: `f_type`, `f_bsize`, `f_blocks`, `f_bfree`, `f_bavail`, ... (15 palavras de 8 bytes).
+/// `statfs` da glibc em x86_64: `f_type`, `f_bsize`, `f_blocks`, `f_bfree`, `f_bavail`, ..., `f_flags` na 11ª (15 palavras de 8 bytes).
 fn disco(caminho: &Path) -> Option<Disco> {
     #[repr(C)]
     struct Statfs([u64; 32]);
@@ -124,7 +125,7 @@ fn disco(caminho: &Path) -> Option<Disco> {
     let mut s = Statfs([0; 32]);
     // SAFETY: `c` termina em NUL e vive durante a chamada; `s` é maior que o `struct statfs` (120 bytes).
     let rc = unsafe { statfs(c.as_ptr(), &mut s) };
-    (rc == 0).then(|| Disco { tipo: s.0[0] as u32, livre: s.0[1].saturating_mul(s.0[4]) })
+    (rc == 0).then(|| Disco { tipo: s.0[0] as u32, livre: s.0[1].saturating_mul(s.0[4]), so_leitura: s.0[10] & 1 != 0 })
 }
 
 /// ext2/3/4, btrfs, xfs, f2fs, zfs, bcachefs e eCryptfs (a pasta pessoal criptografada do Mint). NTFS, exFAT e FAT ficam de fora: não têm links nem permissões do Linux.
@@ -176,7 +177,7 @@ pub fn remover() {
     for d in ["proton", "proton.parcial", "umu", "prefixo", "dll", "mesa", "motor", "baixados", "cache", "logs"] {
         let _ = fs::remove_dir_all(casa.join(d));
     }
-    for f in ["instalar.lock", "preparar.log", ONDE] {
+    for f in ["instalar.lock", "preparar.log", "pacotes.log", ONDE] {
         let _ = fs::remove_file(casa.join(f));
     }
     let _ = fs::remove_dir(casa);
@@ -184,21 +185,81 @@ pub fn remover() {
 
 // ------------------------------------------------------------------ requisitos
 
-fn distro_instalar(pacotes: [&str; 4]) -> String {
-    let [pacman, apt, dnf, zypper] = pacotes;
-    let existe = |p: &str| Path::new("/usr/bin").join(p).exists();
-    let comando = if existe("pacman") {
-        format!("sudo pacman -S {pacman}")
-    } else if existe("apt") {
-        format!("sudo apt install {apt}")
-    } else if existe("dnf") {
-        format!("sudo dnf install {dnf}")
-    } else if existe("zypper") {
-        format!("sudo zypper install {zypper}")
-    } else {
-        return format!("Instale pelo gerenciador de pacotes da sua distribuição: {apt}.");
-    };
-    format!("No terminal: {comando}")
+/// Um programa ou driver do sistema de que o jogo precisa e que todo gerenciador de pacotes tem.
+#[derive(Debug, PartialEq)]
+struct Pacote {
+    falta: &'static str,
+    /// Os nomes no pacman, no apt, no dnf e no zypper.
+    nomes: [&'static str; 4],
+}
+
+const PYTHON: Pacote = Pacote { falta: "Falta o Python 3.10 ou mais novo (python3).", nomes: ["python", "python3", "python3", "python3"] };
+const CURL: Pacote = Pacote { falta: "Falta o curl (ou o wget).", nomes: ["curl"; 4] };
+const TAR: Pacote = Pacote { falta: "Falta o tar ou o xz.", nomes: ["tar xz", "tar xz-utils", "tar xz", "tar xz"] };
+const RADV: Pacote = Pacote {
+    falta: "Falta o driver Vulkan da AMD (RADV, do Mesa).",
+    nomes: ["vulkan-radeon vulkan-icd-loader", "mesa-vulkan-drivers libvulkan1", "mesa-vulkan-drivers vulkan-loader", "libvulkan_radeon libvulkan1"],
+};
+
+#[derive(Clone, Copy, Debug)]
+enum Gerenciador {
+    Pacman,
+    Apt,
+    Dnf,
+    Zypper,
+}
+
+impl Gerenciador {
+    /// O da distribuição. Nas que não deixam mudar o sistema (Bazzite, Silverblue, SteamOS), nenhum.
+    fn do_sistema() -> Option<Self> {
+        let imutavel = Path::new("/run/ostree-booted").exists()
+            || disco(Path::new("/usr")).is_some_and(|d| d.so_leitura)
+            || fs::read_to_string("/etc/os-release").is_ok_and(|t| t.lines().any(|l| l == "ID=steamos"));
+        if imutavel {
+            return None;
+        }
+        [(Self::Pacman, "pacman"), (Self::Apt, "apt-get"), (Self::Dnf, "dnf"), (Self::Zypper, "zypper")]
+            .into_iter()
+            .find_map(|(g, p)| Path::new("/usr/bin").join(p).exists().then_some(g))
+    }
+
+    fn nomes(self, pacotes: &[&Pacote]) -> String {
+        pacotes.iter().map(|p| p.nomes[self as usize]).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Para a pessoa digitar.
+    fn a_mao(self, nomes: &str) -> String {
+        let comando = ["pacman -S", "apt install", "dnf install", "zypper install"][self as usize];
+        format!("No terminal: sudo {comando} {nomes}")
+    }
+
+    /// O que roda como administrador. Sem perguntas, e nenhum deles tira um pacote para pôr outro: havendo conflito, desistem.
+    fn roteiro(self, nomes: &str) -> String {
+        match self {
+            // Sem `-y`: renovar a lista sem atualizar o resto pode quebrar outros programas no Arch.
+            Self::Pacman => format!("exec pacman -S --needed --noconfirm {nomes}"),
+            // Primeiro com a lista que já existe; se ela faltar ou estiver velha, renova e tenta de novo. O apt não espera
+            // outro programa terminar de mexer na lista, daí as tentativas.
+            Self::Apt => format!(
+                "export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1\n\
+                 a() {{ apt-get -y -o DPkg::Lock::Timeout=300 \"$@\"; }}\n\
+                 p() {{ a --no-remove --no-install-recommends install {nomes}; }}\n\
+                 p && exit\n\
+                 for i in 1 2 3 4 5 6; do a update && break; sleep 5; done\n\
+                 p"
+            ),
+            Self::Dnf => format!("exec dnf -y install {nomes}"),
+            Self::Zypper => format!("exec zypper --non-interactive install {nomes}"),
+        }
+    }
+}
+
+/// Como resolver à mão a falta destes pacotes.
+fn a_mao(pacotes: &[&Pacote]) -> String {
+    Gerenciador::do_sistema().map_or_else(
+        || format!("Instale pelo gerenciador de pacotes da sua distribuição: {}.", Gerenciador::Apt.nomes(pacotes)),
+        |g| g.a_mao(&g.nomes(pacotes)),
+    )
 }
 
 pub fn no_path(programa: &str) -> bool {
@@ -209,10 +270,23 @@ fn roda_bem(programa: &str, args: &[&str]) -> Option<bool> {
     Command::new(programa).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().ok().map(|s| s.success())
 }
 
-fn tem_radv() -> bool {
-    ["/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d", "/usr/local/share/vulkan/icd.d"].iter().any(|d| {
-        fs::read_dir(d).is_ok_and(|l| l.flatten().any(|f| f.file_name().to_string_lossy().starts_with("radeon_icd")))
+/// Se há um RADV de 64 bits: o arquivo que ele deixa para o Vulkan, nas pastas em que o Vulkan procura.
+fn radv_do_sistema() -> bool {
+    let extras = std::env::var_os("XDG_DATA_DIRS").unwrap_or_default();
+    let fixas = ["/usr/share", "/etc", "/usr/local/share", "/run/opengl-driver/share"].map(PathBuf::from);
+    fixas.into_iter().chain(std::env::split_paths(&extras)).any(|d| {
+        fs::read_dir(d.join("vulkan/icd.d")).is_ok_and(|l| {
+            l.flatten().any(|f| {
+                let nome = f.file_name().to_string_lossy().into_owned();
+                nome.starts_with("radeon_icd") && !nome.contains(".i686") && !nome.contains(".i386")
+            })
+        })
     })
+}
+
+/// Se o jogo tem com que abrir a placa: o RADV do sistema ou, sem ele, o ajustado que vem no pacote.
+pub fn tem_radv() -> bool {
+    radv_do_sistema() || crate::radv::testar_a_parte(Vec::new()).is_ok_and(|t| t.radv) || crate::radv::basta(&config::Launcher::load())
 }
 
 /// O contêiner da Valve precisa criar "user namespaces" sem ser root.
@@ -230,26 +304,51 @@ fn tem_userns() -> bool {
 /// Diz ao próximo instalador onde está o launcher instalado.
 pub const ONDE: &str = "instalado_em.txt";
 
-/// Os problemas do sistema, em português, com o que fazer. Vazio: tudo certo.
-pub fn requisitos() -> Vec<String> {
+/// O que falta no sistema, em português.
+#[derive(Clone, Debug, Default)]
+pub struct Sistema {
+    /// O launcher instala, com a senha que o próprio sistema pede: os textos e os nomes dos pacotes.
+    pub instalar: Vec<String>,
+    pub pacotes: String,
+    /// Só a pessoa resolve; diz como.
+    pub impede: Vec<String>,
+}
+
+fn faltam() -> Vec<&'static Pacote> {
+    let mut f = Vec::new();
+    if roda_bem("python3", &["-c", "import sys; sys.exit(sys.version_info < (3, 10))"]) != Some(true) {
+        f.push(&PYTHON);
+    }
+    if !no_path("curl") && !no_path("wget") {
+        f.push(&CURL);
+    }
+    if !no_path("tar") || !no_path("xz") {
+        f.push(&TAR);
+    }
+    if !tem_radv() || !crate::radv::tem_vulkan() {
+        f.push(&RADV);
+    }
+    f
+}
+
+pub fn conferir_sistema() -> Sistema {
+    let mut s = Sistema { impede: impedimentos(), ..Sistema::default() };
+    let falta = faltam();
+    match Gerenciador::do_sistema().filter(|_| no_path(PKEXEC)) {
+        Some(g) => {
+            s.instalar = falta.iter().map(|p| p.falta.to_owned()).collect();
+            s.pacotes = g.nomes(&falta);
+        }
+        None => s.impede.extend(falta.iter().map(|p| format!("{} {}", p.falta, a_mao(&[p])))),
+    }
+    s
+}
+
+/// O que nenhum pacote resolve.
+fn impedimentos() -> Vec<String> {
     let mut p = Vec::new();
     if !cfg!(target_arch = "x86_64") {
         p.push("Só há suporte a PCs x86_64 (64 bits da Intel ou AMD).".to_owned());
-    }
-    if roda_bem("python3", &["-c", "import sys; sys.exit(sys.version_info < (3, 10))"]) != Some(true) {
-        p.push(format!("Falta o Python 3.10 ou mais novo (python3). {}", distro_instalar(["python", "python3", "python3", "python3"])));
-    }
-    if !no_path("curl") && !no_path("wget") {
-        p.push(format!("Falta o curl (ou o wget). {}", distro_instalar(["curl", "curl", "curl", "curl"])));
-    }
-    if !no_path("tar") || !no_path("xz") {
-        p.push(format!("Falta o tar ou o xz. {}", distro_instalar(["tar xz", "tar xz-utils", "tar xz", "tar xz"])));
-    }
-    if !tem_radv() {
-        p.push(format!(
-            "Falta o driver Vulkan da AMD (RADV, do Mesa). {}",
-            distro_instalar(["vulkan-radeon vulkan-icd-loader", "mesa-vulkan-drivers libvulkan1", "mesa-vulkan-drivers vulkan-loader", "libvulkan_radeon libvulkan1"])
-        ));
     }
     if !Path::new("/dev/dri/renderD128").exists() && !Path::new("/dev/dri/renderD129").exists() {
         p.push("Nenhuma placa de vídeo acessível em /dev/dri. Confira se o driver amdgpu está carregado.".to_owned());
@@ -291,7 +390,48 @@ pub fn requisitos() -> Vec<String> {
     p
 }
 
-fn pacote_amd() -> PathBuf {
+/// O programa do sistema que pede a senha de administrador numa janela dele; o launcher nunca a vê.
+const PKEXEC: &str = "pkexec";
+
+/// Instala os pacotes com o gerenciador da distribuição.
+fn instalar_pacotes(falta: &[&Pacote], g: Gerenciador, pkexec: &Path, progresso: &mut Progresso, cancelar: &AtomicBool) -> Result<(), String> {
+    let nomes = g.nomes(falta);
+    let registro = pasta().join("pacotes.log");
+    let saida = fs::File::create(&registro).map_err(|e| erro("criar", &registro, e))?;
+    let copia = saida.try_clone().map_err(|e| erro("abrir", &registro, e))?;
+    progresso(0, 0, &format!("instalando {nomes}: confirme na janela de senha do sistema e espere…"));
+    let mut filho = Command::new(pkexec)
+        .args(["/bin/sh", "-c", &g.roteiro(&nomes)])
+        .stdin(Stdio::null())
+        .stdout(saida)
+        .stderr(copia)
+        .spawn()
+        .map_err(|e| format!("Não deu para pedir a senha de administrador: {e}. {}", g.a_mao(&nomes)))?;
+    let fim = loop {
+        if let Some(s) = filho.try_wait().map_err(|e| e.to_string())? {
+            break s;
+        }
+        // Antes da senha dá para desistir; depois ele já é do administrador, o sinal é recusado e a instalação termina.
+        if cancelar.load(Ordering::Relaxed) && filho.kill().is_ok() {
+            let _ = filho.wait();
+            return Err("cancelado".to_owned());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    // O pkexec: 126 é a janela fechada; 127, recusa ou nenhuma janela para abrir.
+    match fim.code() {
+        Some(0) => Ok(()),
+        Some(126) => Err(format!("A senha de administrador não foi confirmada, e nada foi instalado. Tente de novo ou instale você. {}", g.a_mao(&nomes))),
+        Some(127) => Err(format!("O sistema não abriu a janela de senha, e nada foi instalado. {}", g.a_mao(&nomes))),
+        _ => {
+            let texto = fs::read(&registro).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            let ultima = texto.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("sem detalhes").chars().take(200).collect::<String>();
+            Err(format!("O gerenciador de pacotes não conseguiu instalar ({ultima}). Atualize o sistema e tente de novo. {}", g.a_mao(&nomes)))
+        }
+    }
+}
+
+pub fn pacote_amd() -> PathBuf {
     config::base_dir().join("engine").join("amd")
 }
 
@@ -326,7 +466,7 @@ fn sha_de(arquivo: &Path, cancelar: &AtomicBool) -> Result<String, String> {
 }
 
 /// Grava por um arquivo ao lado e troca de uma vez: nunca fica um arquivo pela metade no nome final.
-fn gravar(destino: &Path, dados: &[u8]) -> Result<(), String> {
+pub fn gravar(destino: &Path, dados: &[u8]) -> Result<(), String> {
     let novo = destino.with_extension("novo");
     let modo = fs::metadata(destino).map(|m| m.permissions().mode());
     let _ = fs::remove_file(&novo);
@@ -569,7 +709,8 @@ fn criar_prefixo(progresso: &mut Progresso, cancelar: &AtomicBool) -> Result<(),
 
 /// Baixa, confere, extrai, conserta e cria o prefixo. Retoma de onde parou e não repete o que já está pronto.
 pub fn instalar(progresso: &mut dyn FnMut(u64, u64, &str), cancelar: &AtomicBool) -> Result<String, String> {
-    if estado() == Estado::Pronto {
+    let falta = faltam();
+    if estado() == Estado::Pronto && falta.is_empty() {
         return Ok("O Proton já está pronto.".to_owned());
     }
     let casa = pasta();
@@ -581,9 +722,22 @@ pub fn instalar(progresso: &mut dyn FnMut(u64, u64, &str), cancelar: &AtomicBool
         return Err("Já há outra preparação do Proton em andamento. Espere ela terminar.".to_owned());
     }
     let _ = fs::remove_dir_all(casa.join("proton.parcial"));
-    let problemas = requisitos();
+    let problemas = impedimentos();
     if !problemas.is_empty() {
         return Err(problemas.join("\n\n"));
+    }
+    if !falta.is_empty() {
+        if let Some(g) = Gerenciador::do_sistema().filter(|_| no_path(PKEXEC)) {
+            instalar_pacotes(&falta, g, Path::new(PKEXEC), progresso, cancelar)?;
+            parou(cancelar)?;
+        }
+        let falta = faltam();
+        if !falta.is_empty() {
+            return Err(format!("{} {}", falta.iter().map(|p| p.falta).collect::<Vec<_>>().join(" "), a_mao(&falta)));
+        }
+        if estado() == Estado::Pronto {
+            return Ok("O que faltava no sistema foi instalado. É só jogar.".to_owned());
+        }
     }
     for sub in ["baixados", "dll", "umu", "prefixo", "mesa"] {
         let dir = casa.join(sub);
@@ -605,8 +759,15 @@ const PREFIXOS_LIMPOS: [&str; 10] =
 
 /// `VKD3D_CONFIG` é decidido por quem chama (`rx580_env.txt`); aqui só se acrescenta `no_descriptor_heap`, sem o qual o RADV
 /// cai no shader "clear" da luz indireta. Por isso um `sh` entre o lançador e o umu.
-/// O primeiro argumento é a pasta de onde rodar (`.` = a de quem chamou).
+/// O primeiro argumento é a pasta de onde rodar (`.` = a de quem chamou). `ACONTESE_MARCA` é um arquivo que existe
+/// só enquanto o jogo está aberto, mesmo com o lançador fechado, e guarda em que vez o PC foi ligado: se sobrar de outra vez,
+/// o PC parou no meio da partida (`radv::parou_no_meio`). Não conseguir gravá-lo não impede o jogo.
 const ENVOLTORIO: &str = r#"cd "$1" || exit; shift
+if [ -n "$ACONTESE_MARCA" ] && cat /proc/sys/kernel/random/boot_id 2>/dev/null > "$ACONTESE_MARCA"; then
+    ( trap 'rm -f "$ACONTESE_MARCA"; exit' TERM HUP INT
+    while kill -0 $$ 2>/dev/null; do sleep 1; done
+    rm -f "$ACONTESE_MARCA" ) </dev/null >/dev/null 2>&1 &
+fi
 case ",$VKD3D_CONFIG," in *,no_descriptor_heap,*) ;; *) VKD3D_CONFIG="${VKD3D_CONFIG:+$VKD3D_CONFIG,}no_descriptor_heap" ;; esac
 export VKD3D_CONFIG
 exec python3 -I "$@""#;
@@ -735,13 +896,54 @@ pub fn comando(cfg: &Launcher, engine: &Path) -> Result<Command, String> {
         .env("PRESSURE_VESSEL_FILESYSTEMS_RO", lista(&ro)?)
         .env("PRESSURE_VESSEL_FILESYSTEMS_RW", lista(&rw)?)
         .env("MESA_SHADER_CACHE_DIR", casa.join("mesa"))
-        .env("MESA_SHADER_CACHE_MAX_SIZE", "8G");
+        .env("MESA_SHADER_CACHE_MAX_SIZE", "8G")
+        .env_remove("ACONTESE_MARCA");
+    if crate::radv::em_uso(cfg) {
+        c.env("ACONTESE_MARCA", crate::radv::marca());
+    }
     Ok(c)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const GERENCIADORES: [Gerenciador; 4] = [Gerenciador::Pacman, Gerenciador::Apt, Gerenciador::Dnf, Gerenciador::Zypper];
+
+    #[test]
+    fn a_instalacao_dos_pacotes_e_so_isso() {
+        for g in GERENCIADORES {
+            let nomes = g.nomes(&[&PYTHON, &CURL, &TAR, &RADV]);
+            assert!(nomes.contains("curl") && nomes.contains("vulkan"), "{nomes}");
+            // Vão para um shell de administrador: nada além de nomes de pacote.
+            assert!(nomes.chars().all(|c| c.is_ascii_alphanumeric() || " -_".contains(c)), "{nomes}");
+            let r = g.roteiro(&nomes);
+            assert!(r.contains(&nomes) && ["remov", "-Sy", "upgrade", "erasing", "--force"].iter().all(|p| !r.replace("--no-remove", "").contains(p)), "{r}");
+            assert_eq!(roda_bem("sh", &["-n", "-c", &r]), Some(true), "{r}");
+            assert!(g.a_mao(&nomes).starts_with("No terminal: sudo "));
+        }
+    }
+
+    #[test]
+    fn a_senha_recusada_e_o_erro_do_gerenciador_sao_explicados() {
+        let dir = std::env::temp_dir().join(format!("acontese-pkexec-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let _ = fs::create_dir_all(pasta());
+        let falso = |nome: &str, corpo: &str| {
+            let p = dir.join(nome);
+            fs::write(&p, format!("#!/bin/sh\n{corpo}\n")).unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        let roda = |p: &Path, cancelar: bool| instalar_pacotes(&[&RADV], Gerenciador::Apt, p, &mut |_, _, _| {}, &AtomicBool::new(cancelar));
+        assert_eq!(roda(&falso("ok", "[ \"$1 $2\" = '/bin/sh -c' ] || exit 9"), false), Ok(()));
+        assert!(roda(&falso("nao", "exit 126"), false).unwrap_err().contains("não foi confirmada"));
+        assert!(roda(&falso("sem", "exit 127"), false).unwrap_err().contains("sudo apt install mesa-vulkan-drivers"));
+        assert!(roda(&falso("erro", "echo 'E: sem rede' >&2; echo; exit 100"), false).unwrap_err().contains("(E: sem rede)"));
+        assert_eq!(roda(&falso("espera", "exec sleep 20"), true), Err("cancelado".to_owned()));
+        assert!(roda(&dir.join("inexistente"), false).unwrap_err().contains("No terminal"));
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn jogo_so_para_leitura_e_dados_dentro_dele_gravaveis() {
@@ -771,6 +973,26 @@ mod tests {
             let saida = c.env("VKD3D_CONFIG", antes).output().unwrap();
             assert_eq!(String::from_utf8_lossy(&saida.stdout).trim(), depois);
         }
+    }
+
+    #[test]
+    fn marca_existe_so_com_o_jogo_aberto() {
+        let marca = std::env::temp_dir().join(format!("acontese-marca-{}", std::process::id()));
+        let mut c = Command::new("sh");
+        c.args(["-c", ENVOLTORIO, "sh", ".", "-c", "import time; time.sleep(1)"]).env("ACONTESE_MARCA", &marca);
+        let mut filho = c.spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(fs::read_to_string(&marca).ok(), fs::read_to_string(crate::radv::VEZ_LIGADO).ok(), "a marca não apareceu com o jogo aberto");
+        assert!(filho.wait().unwrap().success());
+        let inicio = Instant::now();
+        while marca.exists() && inicio.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!marca.exists(), "a marca sobrou depois de o jogo fechar");
+        // Sem poder gravar a marca, o jogo abre assim mesmo.
+        let mut c = Command::new("sh");
+        c.args(["-c", ENVOLTORIO, "sh", ".", "-c", "print(7)"]).env("ACONTESE_MARCA", marca.join("nao/existe"));
+        assert_eq!(String::from_utf8_lossy(&c.output().unwrap().stdout).trim(), "7");
     }
 
     #[test]

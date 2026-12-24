@@ -246,14 +246,18 @@ fn etapa_componentes(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alvos: &mu
         item(gfx, est, alvos, x, y, w, NivelSaude::Aviso, "Conferindo a sua placa…", None);
         return;
     };
-    let pronto = ex.proton == Proton::Pronto;
-    botao(gfx, est, alvos, Ret::new(x, y, 220.0, 42.0), ic::BAIXAR, "Preparar agora", EstiloBotao::Principal, Acao::PrepararProton, pronto || est.ocupado() || !ex.sistema.is_empty());
+    let pronto = ex.proton == Proton::Pronto && ex.sistema.instalar.is_empty();
+    botao(gfx, est, alvos, Ret::new(x, y, 220.0, 42.0), ic::BAIXAR, "Preparar agora", EstiloBotao::Principal, Acao::PrepararProton, pronto || est.ocupado() || !ex.sistema.impede.is_empty());
     y += 58.0;
     y = match &ex.proton {
         Proton::Pronto => item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Proton pronto para usar", None),
         Proton::Falta(f) => item(gfx, est, alvos, x, y, w, NivelSaude::Aviso, &format!("Falta preparar {} item(ns) do Proton", f.len()), None),
     };
-    for t in &ex.sistema {
+    if !ex.sistema.instalar.is_empty() {
+        let t = format!("O sistema vai pedir a sua senha para instalar: {}", ex.sistema.pacotes);
+        y = item(gfx, est, alvos, x, y, w, NivelSaude::Aviso, &t, None);
+    }
+    for t in &ex.sistema.impede {
         y = item(gfx, est, alvos, x, y, w, NivelSaude::Erro, t, Some(("Conferir", Acao::Examinar)));
     }
     y = if est.foto.motor_ok {

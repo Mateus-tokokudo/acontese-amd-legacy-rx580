@@ -502,8 +502,7 @@ impl App {
             trava(&comum.avisos).push((true, format!("Atualizado para a versão {v}.")));
         }
 
-        // O RADV sai sozinho se o Windows registrou uma queda de vídeo na última vez que o jogo abriu com ele.
-        #[cfg(windows)]
+        // O RADV do pacote sai sozinho se houve uma queda de vídeo na última vez que o jogo abriu com ele.
         if let Some(aviso) = launch::conferir_queda_radv(&mut cfg) {
             *trava(&comum.cfg) = cfg.clone();
             trava(&comum.avisos).push((false, aviso.to_owned()));
@@ -720,9 +719,8 @@ impl App {
 }
 
 impl App {
-    /// Se a última partida com o RADV derrubou o vídeo, volta ao driver da AMD, avisa e devolve `true`.
+    /// Se a última partida com o RADV do pacote derrubou o vídeo, volta ao driver normal, avisa e devolve `true`.
     fn queda_do_radv(&mut self) -> bool {
-        #[cfg(windows)]
         if let Some(aviso) = launch::conferir_queda_radv(&mut self.est.cfg) {
             *trava(&self.est.s.cfg) = self.est.cfg.clone();
             self.est.avisar(false, aviso);
@@ -835,7 +833,7 @@ impl App {
             sujo |= antes != depois;
             // Quem vai direto no Jogar também prepara: o motor segura o menu até terminar.
             // O registro pode ser de uma partida que terminou com o launcher fechado: a primeira linha diz se ainda vale.
-            let driver = &self.est.foto.hw.driver_version;
+            let driver = &launch::nome_do_driver(&self.est.cfg, &self.est.foto.hw);
             if self.est.tel.shaders_prontos && !self.est.foto.cache.prontos && self.est.tel.cabecalho == launch::cabecalho_do_registro(driver) {
                 self.est.tel.shaders_prontos = false;
                 let (s, cache, driver) = (self.est.s.clone(), self.est.cfg.cache_path(), driver.clone());
@@ -1015,9 +1013,9 @@ impl App {
                     self.est.avisar(false, "Aguarde a tarefa atual terminar.");
                     return None;
                 }
-                // Na primeira vez no Linux, Jogar prepara o Proton em vez de falhar.
+                // Na primeira vez no Linux, Jogar prepara o Proton (e instala o driver, se faltar) em vez de falhar.
                 #[cfg(not(windows))]
-                if crate::proton::estado() != crate::proton::Estado::Pronto {
+                if crate::proton::estado() != crate::proton::Estado::Pronto || !crate::proton::tem_radv() {
                     iniciar_proton(self.est.s.clone());
                     return None;
                 }
@@ -1159,6 +1157,10 @@ impl App {
             Acao::ToggleBool { chave } => {
                 toggle_bool(&mut self.est.cfg, chave);
                 self.est.salvar_cfg();
+                // O teste da placa na página é com o driver escolhido.
+                if chave == "driver_ajustado" {
+                    examinar(self.est.s.clone());
+                }
             }
             Acao::ResetarExtrasJogo => {
                 self.est.cfg.game_extras.clear();
@@ -1622,6 +1624,12 @@ fn toggle_bool(cfg: &mut Launcher, chave: &str) {
         "stretch" => cfg.stretch = !cfg.stretch,
         "correcoes" => cfg.correcoes = !cfg.correcoes,
         "sombra_extra" => cfg.sombra_extra = !cfg.sombra_extra,
+        "fila_paralela" => cfg.fila_paralela = !cfg.fila_paralela,
+        #[cfg(not(windows))]
+        "driver_ajustado" => {
+            cfg.driver_ajustado = if crate::radv::ligado(cfg) { "off" } else { "on" }.to_owned();
+            crate::radv::testar_de_novo();
+        }
         "mod_menu" => cfg.mod_menu = !cfg.mod_menu,
         "fg_hudless" => cfg.fg_hudless = !cfg.fg_hudless,
         "nvapi_cvv" => cfg.nvapi_cvv = !cfg.nvapi_cvv,
@@ -1647,11 +1655,12 @@ fn toggle_bool(cfg: &mut Launcher, chave: &str) {
 fn fotografar(cfg: &Launcher, com_hw: bool, hw_prev: Option<&HardwareInfo>) -> Foto {
     let logs = cfg.logs_path();
     let pasta_st = setup::validar_pasta_jogo(&cfg.game_dir);
-    let hw = if com_hw || hw_prev.is_none() {
+    let mut hw = if com_hw || hw_prev.is_none() {
         crate::hardware::detectar(&cfg.engine_path(), &logs)
     } else {
         hw_prev.cloned().unwrap()
     };
+    hw.driver_version = launch::nome_do_driver(cfg, &hw);
     let engine = cfg.engine_path_for(hw.vendor);
     let engine_dir = cfg.engine_dir_for(hw.vendor);
     let shared_dir = config::base_dir().join("engine");
@@ -1996,7 +2005,7 @@ fn iniciar_preload(s: Arc<Comum>, cfg: Launcher, hw: HardwareInfo) {
     std::thread::spawn(move || {
         match setup::executar_preload(&cfg, hw.vendor, &s.cancelar, &mut |n| mostrar(&s, n)) {
             Ok(()) => {
-                setup::marcar_prontos(&cfg.cache_path(), &hw.driver_version);
+                setup::marcar_prontos(&cfg.cache_path(), &launch::nome_do_driver(&cfg, &hw));
                 fim_tarefa(&s, true, "Shaders prontos! Na primeira vez que o mundo carregar, o jogo ainda prepara o resto.".to_owned());
             }
             Err(e) => fim_tarefa(&s, false, e),

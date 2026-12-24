@@ -26,12 +26,18 @@ pub struct Launcher {
     pub perfil: String,
     /// As correções de imagem além da água: reflexo da pintura, luz dentro dos cômodos e detalhe das árvores de longe.
     pub correcoes: bool,
-    /// A 2ª área de sombra: sombras em árvores de longe, por 1 a 2 FPS.
+    /// A 2ª área de sombra, com sombras nítidas de perto e em árvores de longe. Até a 0.4.0 vinha desligada; o nome novo no
+    /// arquivo (`segunda_sombra`) faz o padrão novo valer para quem atualiza.
     pub sombra_extra: bool,
     /// O mod menu, se a DLL dele estiver no pacote.
     pub mod_menu: bool,
     /// Windows: usar o driver RADV só no processo do jogo (experimental). No Linux ele já é o driver do sistema.
     pub radv: bool,
+    /// Linux: o RADV ajustado para a RX 580 que vem no pacote: "auto" (só na placa testada), "on" ou "off".
+    pub driver_ajustado: String,
+    /// Partes do quadro (céu, sombras e névoa) calculadas na fila de computação da placa, ao lado do resto. No Windows
+    /// ainda não medimos com o driver da AMD, então lá vem desligado.
+    pub fila_paralela: bool,
     pub console: String,
     pub stream_budget: String,
     pub card_budget: String,
@@ -127,9 +133,11 @@ impl Default for Launcher {
             language: "pt-BR".to_owned(),
             perfil: "auto".to_owned(),
             correcoes: true,
-            sombra_extra: false,
+            sombra_extra: true,
             mod_menu: false,
             radv: false,
+            driver_ajustado: "auto".to_owned(),
+            fila_paralela: cfg!(not(windows)),
             console: "series-x".to_owned(),
             stream_budget: "default".to_owned(),
             card_budget: "default".to_owned(),
@@ -449,9 +457,11 @@ impl Launcher {
         push_str(&mut out, "language", &self.language);
         push_str(&mut out, "perfil", &self.perfil);
         push_bool(&mut out, "correcoes", self.correcoes);
-        push_bool(&mut out, "sombra_extra", self.sombra_extra);
+        push_bool(&mut out, "segunda_sombra", self.sombra_extra);
         push_bool(&mut out, "mod_menu", self.mod_menu);
         push_bool(&mut out, "radv", self.radv);
+        push_str(&mut out, "driver_ajustado", &self.driver_ajustado);
+        push_bool(&mut out, "fila_paralela", self.fila_paralela);
         push_str(&mut out, "console", &self.console);
         push_str(&mut out, "stream_budget", &self.stream_budget);
         push_str(&mut out, "card_budget", &self.card_budget);
@@ -560,9 +570,11 @@ impl Launcher {
         if let Some(v) = get_s("idioma") { self.idioma = v; }
         if let Some(v) = get_s("perfil") { self.perfil = v; }
         if let Some(v) = get_b("correcoes") { self.correcoes = v; }
-        if let Some(v) = get_b("sombra_extra") { self.sombra_extra = v; }
+        if let Some(v) = get_b("segunda_sombra") { self.sombra_extra = v; }
         if let Some(v) = get_b("mod_menu") { self.mod_menu = v; }
         if let Some(v) = get_b("radv") { self.radv = v; }
+        if let Some(v) = get_s("driver_ajustado") { self.driver_ajustado = v; }
+        if let Some(v) = get_b("fila_paralela") { self.fila_paralela = v; }
         if let Some(v) = get_s("console") { self.console = v; }
         if let Some(v) = get_s("stream_budget") { self.stream_budget = v; }
         if let Some(v) = get_s("card_budget") { self.card_budget = v; }
@@ -768,6 +780,18 @@ fn strip_toml_value(v: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As escolhas novas da 0.4.1 voltam do arquivo; quem vem de antes, com a sombra desligada, passa ao padrão novo.
+    #[test]
+    fn escolhas_da_041_sao_lidas_de_volta() {
+        let cfg = Launcher { driver_ajustado: "off".to_owned(), fila_paralela: false, sombra_extra: false, ..Launcher::default() };
+        let mut lido = Launcher { fila_paralela: true, ..Launcher::default() };
+        lido.apply_toml(&cfg.to_toml());
+        assert_eq!((lido.driver_ajustado.as_str(), lido.fila_paralela, lido.sombra_extra), ("off", false, false));
+        let mut antigo = Launcher::default();
+        antigo.apply_toml("sombra_extra = false\r\n");
+        assert!(antigo.sombra_extra);
+    }
 
     #[test]
     #[cfg_attr(not(windows), ignore = "compara caminhos com a barra do Windows")]

@@ -13,15 +13,15 @@ Lançador para **Windows e Linux** e motor larp adaptado à Radeon RX 580 2048SP
 ## Baixar e jogar
 
 1. Baixe o instalador do seu sistema em [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases):
-   - Windows: `Instalar-AconteseAMDLegacy-0.4.0.exe`
-   - Linux: `Instalar-AconteseAMDLegacy-0.4.0-linux-x64`
+   - Linux: `Instalar-AconteseAMDLegacy-0.4.1-linux-x64`, na versão 0.4.1
+   - Windows: `Instalar-AconteseAMDLegacy-0.4.0.exe`, na versão 0.4.0. A 0.4.1 para Windows ainda está em teste
 2. Abra e siga as telas: idioma, pasta do jogo, modo de gráfico e o que instalar. O mod menu é opcional e pode ser posto ou tirado depois.
 3. Abra o launcher e clique em **Jogar**.
 
-O instalador acha o jogo sozinho e põe o Acontese **na pasta do jogo**, em arquivos próprios. Se o jogo estiver num disco do Windows aberto pelo Linux, ou numa pasta sem permissão de gravar, o Acontese fica numa pasta sua e só lê o jogo. Quem já tem a 0.3.0 instala por cima: os saves e as configurações ficam. Quem joga em outra instalação traz os saves na página **Saves** ou no fim da instalação.
+O instalador acha o jogo sozinho e põe o Acontese **na pasta do jogo**, em arquivos próprios. Se o jogo estiver num disco do Windows aberto pelo Linux, ou numa pasta sem permissão de gravar, o Acontese fica numa pasta sua e só lê o jogo. Quem já tem uma versão anterior instala por cima: os saves e as configurações ficam. Quem joga em outra instalação traz os saves na página **Saves** ou no fim da instalação.
 
 - **Windows:** o instalador não é assinado, então o SmartScreen pode avisar. Clique em **Mais informações** e em **Executar assim mesmo**.
-- **Linux:** antes de abrir, marque o arquivo como executável nas propriedades dele, ou use `chmod +x`. A instalação baixa cerca de 600 MB para preparar o Proton, sem senha de administrador.
+- **Linux:** antes de abrir, marque o arquivo como executável nas propriedades dele, ou use `chmod +x`. A instalação baixa cerca de 600 MB para preparar o Proton. Se faltar o Mesa ou outro programa, o lançador instala, e o sistema pede a sua senha numa janela dele.
 
 Nenhum arquivo do jogo é substituído, e o jogo não vem no instalador: é necessária uma instalação compatível própria. A primeira abertura é lenta, porque os shaders são preparados na sua placa.
 
@@ -29,16 +29,16 @@ Nenhum arquivo do jogo é substituído, e o jogo não vem no instalador: é nece
 
 ## Modos de gráfico
 
-Os quatro são em 1920×1080 com DittoSR. A correção da água vale em todos.
+Os quatro são em 1920×1080 com DittoSR. A correção da água e, desde a 0.4.1, as sombras completas valem em todos.
 
 | Modo | Imagem interna | Correções de imagem |
 |---|---|---|
-| **Desempenho** | 976×544 | Só a da água |
+| **Desempenho** | 976×544 | Água e sombras |
 | **Balanceado** (recomendado) | 1120×624 | Todas |
 | **Qualidade** | 1280×720 | Todas |
 | **Ultra qualidade** (não recomendado) | 1488×832 | Todas. Existe só para desenvolvimento |
 
-As correções: água sem espigões verdes e com a luz certa, pintura dos carros sem manchas, luz certa dentro das casas e árvores nítidas de longe. Uma segunda área de sombra, para árvores distantes, é opcional e custa de 1 a 2 FPS.
+As correções: água sem espigões verdes e com a luz certa, pintura dos carros sem manchas, luz certa dentro das casas e árvores nítidas de longe. As sombras têm duas áreas, nítida de perto e com as árvores de longe. Desligar a segunda, em Gráficos, rende de 1 a 2 FPS.
 
 ## Página Saves
 
@@ -46,6 +46,14 @@ As correções: água sem espigões verdes e com a luz certa, pintura dos carros
 - **Trazer de outro port:** o lançador procura no computador os saves do larp, VIctory, vodka, Darner, LMScenova e das versões antigas do Acontese. Também dá para escolher uma pasta ou um `.zip`.
 - **Saves prontos:** um no começo da história, com o Jason em casa logo depois do prólogo, e um com 70% do jogo feito, que circula na comunidade.
 - **Backups:** trazer um save troca os que estão ali. Os antigos vão para um backup, e dá para voltar a eles ali mesmo.
+
+## Driver ajustado (Linux)
+
+Desde a 0.4.1, o pacote para Linux traz o RADV, o driver Vulkan livre da AMD, com as nossas mudanças para a RX 580. Só o jogo usa: nada é instalado no sistema, e os outros programas seguem com o driver de sempre.
+
+- Vem ligado na RX 580 2048SP (`6FDF`), a placa dos nossos testes. Nas outras RX 580 (`67DF`), ligue em **Compatibilidade**: ainda não testamos nelas.
+- Antes de cada partida o lançador testa o driver na placa. Se algo falhar, o jogo abre com o driver do sistema.
+- O código e o script para compilar estão em [`third_party/mesa`](third_party/mesa/LEIA-ME.md).
 
 ## Página Correções (Windows)
 
@@ -56,15 +64,16 @@ O lançador confere a sua placa e só oferece o que se aplica a ela. Nada é fei
 
 ## Desempenho de referência
 
-RX 580 2048SP de 8 GB, geração de quadros desligada:
+RX 580 2048SP de 8 GB, 1080p, geração de quadros desligada:
 
-- **Linux** (RADV, modo Balanceado, 22 e 23/12/2026): cerca de **17 a 18 FPS** na cidade, na praia e dentro de uma casa.
-- **Windows, driver da AMD** (0.3.0, 1080p): cerca de **15 FPS** na cidade e na praia.
-- **Windows, RADV com os 8 GB liberados** (23/12/2026): em jogo livre ficou de 17 a 19% acima do driver da AMD em cenas de peso parecido. É um indício, não uma medida controlada.
+- **Linux, 0.4.1** (24/12/2026): no modo Balanceado, **26 a 28 FPS** na cidade, na rua, na varanda e na praia. Na cidade, o modo Desempenho fica em cerca de 29 e o Qualidade, em 24. Com o driver do sistema no lugar do ajustado, o Balanceado cai para cerca de 22.
+- **Linux, 0.4.0** (modo Balanceado): cerca de 17 a 19 FPS na cidade.
+- **Windows, driver da AMD** (0.3.0): cerca de **15 FPS** na cidade e na praia.
+- **Windows, RADV com os 8 GB liberados** (0.4.0): em jogo livre ficou de 17 a 19% acima do driver da AMD em cenas de peso parecido. É um indício, não uma medida controlada.
 
 ## O que há neste repositório
 
-O código do lançador, os patches gráficos revisados do motor, os patches do vkd3d-proton e do RADV para Windows e as ferramentas de medição. O código-fonte completo do motor acompanha cada release em `acontese-amd-legacy-vX.Y.Z-fontes.zip`, porque contém dados específicos do título.
+O código do lançador, os patches gráficos revisados do motor, os patches do vkd3d-proton e do RADV (Linux e Windows) e as ferramentas de medição. O código-fonte completo do motor acompanha cada release em `acontese-amd-legacy-vX.Y.Z-fontes.zip`, porque contém dados específicos do título.
 
 O INDIANO MOD, um mod menu para jogar offline, é opcional e do IBLGROUP. O instalador o baixa só se você pedir, e dá para pôr ou tirar depois em Configurações. No Windows, por enquanto, o menu dele só aparece com o jogo em janela (Alt+Enter). Ele é uma DLL própria, sem código do motor, e o fonte dele não é publicado.
 
@@ -98,10 +107,10 @@ Launcher for **Windows and Linux** plus the larp engine adapted to the Radeon RX
 
 > **Acontese is free, and always will be.** Some people are posing as the Acontese team and selling our port. Do not buy it: we do not sell anything. If someone charged you, it was a scam. This is the official page, and downloads are only in [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases).
 
-1. Get the installer for your system from [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases): `Instalar-AconteseAMDLegacy-0.4.0.exe` for Windows or `Instalar-AconteseAMDLegacy-0.4.0-linux-x64` for Linux.
+1. Get the installer for your system from [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases): `Instalar-AconteseAMDLegacy-0.4.1-linux-x64` for Linux (version 0.4.1) or `Instalar-AconteseAMDLegacy-0.4.0.exe` for Windows (version 0.4.0; 0.4.1 for Windows is still being tested).
 2. Open it and follow the screens: language, game folder, graphics mode and what to install. It finds the game and installs **in the game folder**. If the game is on a Windows disk opened from Linux, or in a folder you cannot write to, it goes in a folder of yours instead.
 3. Open the launcher and press **Play**.
 
-On Windows, SmartScreen may warn because the installer is not signed: choose **More info**, then **Run anyway**. On Linux, mark the file as executable first (file properties, or `chmod +x`); setup downloads about 600 MB to prepare Proton, with no root password. Installing over 0.3.0 keeps your saves and settings. The **Saves** page brings saves from other ports (folder, `.zip` or a search of your computer), has two ready-made ones and keeps backups. On Windows, the optional mod menu only shows with the game in a window for now (Alt+Enter).
+On Windows, SmartScreen may warn because the installer is not signed: choose **More info**, then **Run anyway**. On Linux, mark the file as executable first (file properties, or `chmod +x`); setup downloads about 600 MB to prepare Proton. If Mesa or another tool is missing, the launcher installs it and the system asks for your password in its own window. Installing over an older version keeps your saves and settings. On Linux, 0.4.1 also brings a Vulkan driver tuned for the RX 580 (Mesa RADV with our changes), used only by the game: on by default on the 2048SP card, optional on the others, in Compatibility. The **Saves** page brings saves from other ports (folder, `.zip` or a search of your computer), has two ready-made ones and keeps backups. On Windows, the optional mod menu only shows with the game in a window for now (Alt+Enter).
 
 The game is not included and none of its files are replaced. The first start is slow because shaders are prepared on your card. The launcher speaks English, Spanish, French, Russian, Arabic, Turkish and Portuguese: pick yours at the bottom of the sidebar. On Windows with the AMD driver the reference card still has occasional driver crashes, so save often.

@@ -72,6 +72,33 @@ pub fn conferir_queda_radv(cfg: &mut Launcher) -> Option<&'static str> {
     Some("O Windows registrou uma queda de vídeo na última partida com o RADV. Voltei para o driver da AMD.")
 }
 
+/// O mesmo no Linux: o driver ajustado sai sozinho se o PC parou com o jogo aberto ou se a placa caiu na última partida.
+#[cfg(not(windows))]
+pub fn conferir_queda_radv(cfg: &mut Launcher) -> Option<&'static str> {
+    if game_running() {
+        return None;
+    }
+    let registro = cfg.logs_path().join("play.log");
+    // Os dois são sempre lidos, para um sinal antigo não valer de novo quando a pessoa ligar o driver outra vez.
+    let (parou, caiu) = (crate::radv::parou_no_meio(), crate::radv::placa_caiu(&registro));
+    if caiu {
+        let _ = std::fs::rename(&registro, registro.with_file_name("play_queda.log"));
+    }
+    if !crate::radv::ligado(cfg) {
+        return None;
+    }
+    let aviso = if parou {
+        "O PC parou com o jogo aberto na última partida. Por segurança, voltei para o driver do sistema; dá para ligar o ajustado de novo em Compatibilidade."
+    } else if caiu {
+        "O driver de vídeo caiu na última partida. Voltei para o driver do sistema; dá para ligar o ajustado de novo em Compatibilidade."
+    } else {
+        return None;
+    };
+    cfg.driver_ajustado = "off".to_owned();
+    let _ = cfg.save();
+    Some(aviso)
+}
+
 pub fn env_vars_para_execucao(
     cfg: &Launcher,
     engine_dir: &Path,
@@ -167,6 +194,7 @@ pub fn env_vars_para_execucao(
         push("LARP_TELEMETRY_INTERVAL_MS", "500".to_owned());
     }
 
+    vars.extend(env_motor(cfg, cache_dir, std::thread::available_parallelism().map_or(1, |n| n.get())));
     // acontese-amdlegacy: variáveis do motor para a RX 580 (o ambiente medido), lidas de
     // rx580_env.txt ao lado do launcher. Vêm por último: vencem as de cima.
     vars.extend(env_rx580(&crate::config::base_dir().join(ARQ_ENV_RX580), logs_dir));
@@ -192,16 +220,27 @@ pub fn tem_mods(motor: &str) -> bool {
     })
 }
 
-/// O que muda com o driver RADV: no Linux é o do sistema; no Windows, o que vem no pacote, se a pessoa ligou.
+/// O que muda com o driver RADV: no Linux é o ajustado do pacote ou o do sistema; no Windows, o do pacote, se a pessoa ligou.
 #[cfg(windows)]
 fn env_do_driver(cfg: &Launcher, engine_dir: &Path, cache_dir: &Path) -> Vec<(String, String)> {
     if cfg.radv { crate::radv::ambiente(engine_dir, cache_dir) } else { Vec::new() }
 }
 
 #[cfg(not(windows))]
-fn env_do_driver(_: &Launcher, _: &Path, _: &Path) -> Vec<(String, String)> {
+fn env_do_driver(cfg: &Launcher, _: &Path, _: &Path) -> Vec<(String, String)> {
     // Sem o segundo, o RADV cai ao criar pipelines de compute na RX 580.
-    vec![("VKD3D_CONFIG".to_owned(), "no_staggered_submit,no_descriptor_heap".to_owned())]
+    let mut v = vec![("VKD3D_CONFIG".to_owned(), "no_staggered_submit,no_descriptor_heap".to_owned())];
+    v.extend(crate::radv::ambiente(cfg));
+    v
+}
+
+/// O driver com que o jogo vai abrir, como aparece na tela, no registro e na marca dos shaders prontos.
+pub fn nome_do_driver(_cfg: &Launcher, hw: &crate::hardware::HardwareInfo) -> String {
+    #[cfg(not(windows))]
+    if hw.vendor == crate::hardware::GpuVendor::Amd {
+        return if crate::radv::em_uso(_cfg) { crate::radv::NOME.to_owned() } else { crate::hardware::driver_do_sistema() };
+    }
+    hw.driver_version.clone()
 }
 
 /// Antes de abrir o motor (jogar ou preparar shaders): confere de novo se o RADV pode ser usado e deixa ao lado do
@@ -220,9 +259,74 @@ pub fn preparar_driver(cfg: &Launcher, engine_dir: &Path) -> Result<(), String> 
     radv::escolher_core(engine_dir, cfg.radv)
 }
 
+/// No Linux uma falha do driver ajustado não impede o jogo: ele abre com o do sistema (`radv::em_uso` passa a ser falso).
 #[cfg(not(windows))]
-pub fn preparar_driver(_: &Launcher, _: &Path) -> Result<(), String> {
+pub fn preparar_driver(cfg: &Launcher, _: &Path) -> Result<(), String> {
+    crate::radv::preparar_partida(cfg);
     Ok(())
+}
+
+/// O que o motor da 0.4.1 divide melhor e que depende deste PC ou do modo; o resto está no `rx580_env.txt`, que vence.
+fn env_motor(cfg: &Launcher, cache_dir: &Path, threads: usize) -> Vec<(String, String)> {
+    let mut v = Vec::new();
+    // Medido num Ryzen de 6 núcleos e 12 threads. Com menos, ficam as 5 threads de gravação que o jogo já tem.
+    v.push(("LARP_SUBRENDER_WORKERS", if threads >= 12 { "8" } else { "5" }.to_owned()));
+    v.push(("LARP_SUBRENDER_ASYNC", "1".to_owned()));
+    if threads >= 12 {
+        v.push(("LARP_SUBRENDER_EARLY", "24".to_owned()));
+    }
+    if cfg.fila_paralela {
+        v.extend([
+            ("LARP_ASYNC_COMPUTE", "1".to_owned()),
+            // Céu (1), sombras (2) e névoa (32).
+            ("LARP_ASYNC_PASS", "35".to_owned()),
+            ("LARP_ASYNC_LOOSE", "14".to_owned()),
+        ]);
+        // A névoa só vai adiantada com a lista das texturas que precisam de memória própria.
+        if let Some(lista) = lista_de_formas(cfg, cache_dir) {
+            v.push(("LARP_FOG_EARLY", "1".to_owned()));
+            v.push(("LARP_POOL_OWN", motor::caminho(&lista)));
+        }
+    }
+    v.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
+}
+
+/// O tamanho em que o jogo desenha com as opções escolhidas.
+fn render_do_modo(cfg: &Launcher) -> Option<(u32, u32)> {
+    let (w, h) = cfg.resolution.split_once('x')?;
+    let saida = (w.trim().parse().ok()?, h.trim().parse().ok()?);
+    let escala = match cfg.upscaler_mode.as_str() {
+        _ if cfg.upscaler == "off" => 1.0,
+        "native" => 1.0,
+        "ultra quality" => 0.77,
+        "quality" => 2.0 / 3.0,
+        "balanced" => 0.58,
+        "performance" => 0.5,
+        "ultra performance" => 1.0 / 3.0,
+        _ => return None,
+    };
+    Some(render_do_larp(saida, escala))
+}
+
+/// A lista das texturas que a névoa adiantada escreve, uma por tamanho de imagem. O motor acrescenta o que descobrir
+/// jogando, então o arquivo que já existe fica como está.
+fn lista_de_formas(cfg: &Launcher, cache_dir: &Path) -> Option<std::path::PathBuf> {
+    let (w, h) = render_do_modo(cfg)?;
+    let arquivo = cache_dir.join(format!("formas_{w}x{h}.txt"));
+    if !arquivo.is_file() {
+        std::fs::create_dir_all(cache_dir).ok()?;
+        std::fs::write(&arquivo, formas_da_nevoa(w, h)).ok()?;
+    }
+    Some(arquivo)
+}
+
+fn formas_da_nevoa(w: u32, h: u32) -> String {
+    format!(
+        "t{w}x{h}x1m1f16u5\nt{w}x{h}x1m1f3u5\nt{w}x{h}x1m1f41u1\nt{w}x{h}x1m1f61u5\nt{}x{h}x1m1f42u5\nt{}x{}x1m1f34u1\n",
+        w / 4,
+        w / 2,
+        h / 2
+    )
 }
 
 /// As correções de imagem do modo escolhido, por cima do que está no `rx580_env.txt`.
@@ -303,8 +407,8 @@ pub(crate) fn arquivo_confiavel(dll: &Path, nome: &str) -> bool {
 
 /// O tamanho de render como o larp calcula (larp-gpu dlss.rs `render_size`/`sized`, com a correção do
 /// acontese-amdlegacy): cada lado a escala do de saída, na linha mais próxima da grade de 16 que não passe do de
-/// saída; e uma linha a mais de largura quando ela sai exatamente metade da saída e a altura não (o par de
-/// "performance", 640x368 de 1280x720 e 960x544 de 1920x1080, deixava a cena branca).
+/// saída; e linhas a mais de largura quando ela sai exatamente metade da saída e a altura não (o par de
+/// "performance", 640x368 de 1280x720 e 960x544 de 1920x1080, deixava a cena branca) ou mais estreita que a saída.
 pub fn render_do_larp(saida: (u32, u32), escala: f64) -> (u32, u32) {
     let lado = |s: u32| {
         let linhas = (f64::from(s) * escala / 16.0 + 0.5).floor() as u32;
@@ -312,6 +416,9 @@ pub fn render_do_larp(saida: (u32, u32), escala: f64) -> (u32, u32) {
     };
     let (mut w, h) = (lado(saida.0), lado(saida.1));
     if w * 2 == saida.0 && h * 2 != saida.1 && w + 16 <= saida.0 {
+        w += 16;
+    }
+    while u64::from(w) * u64::from(saida.1) < u64::from(h) * u64::from(saida.0) && w + 16 <= saida.0 {
         w += 16;
     }
     (w, h)
@@ -456,7 +563,7 @@ pub fn play_ou_simular(cfg: &Launcher, hw: &crate::hardware::HardwareInfo, simul
     let log_path = logs_dir.join("play.log");
     let mut log_file = File::create(&log_path)
         .map_err(|e| format!("não deu para abrir {}: {e}", log_path.display()))?;
-    let _ = writeln!(log_file, "{}", cabecalho_do_registro(&hw.driver_version));
+    let _ = writeln!(log_file, "{}", cabecalho_do_registro(&nome_do_driver(cfg, hw)));
     let err_file = log_file
         .try_clone()
         .map_err(|e| format!("erro clonando handle do log: {e}"))?;
@@ -509,6 +616,10 @@ pub fn play_ou_simular(cfg: &Launcher, hw: &crate::hardware::HardwareInfo, simul
     if let Ok(mut f) = ABERTO.lock() {
         *f = Some(filho);
     }
+    #[cfg(not(windows))]
+    if let Some(m) = crate::radv::motivo_de_nao_usar(cfg) {
+        return Ok(format!("Jogo iniciado com o driver do sistema: {m}. Log em {}", log_path.display()));
+    }
     let motor_tag = if cfg.usando_motor_amd(vendor) { "AMD WIP" } else { "NVIDIA" };
     Ok(format!("Jogo iniciado via LarpCity {motor_tag} ({}). Log em {}", cfg.console, log_path.display()))
 }
@@ -542,7 +653,40 @@ mod tests {
         assert_eq!(render_do_larp((1280, 720), 0.5), (656, 368));
         assert_eq!(render_do_larp((2560, 1440), 0.5), (1280, 720));
         assert_eq!(render_do_larp((1280, 720), 1.0 / 3.0), (432, 240));
-        assert_eq!(render_do_larp((1280, 720), 0.58), (736, 416));
+        assert_eq!(render_do_larp((1280, 720), 0.58), (752, 416));
+        assert_eq!(render_do_larp((1280, 720), 2.0 / 3.0), (864, 480));
+        assert_eq!(render_do_larp((1280, 720), 0.77), (1008, 560));
+    }
+
+    /// Os tamanhos que os quatro modos prometem na tela, e a lista de cada um.
+    #[test]
+    fn nevoa_adiantada_tem_a_lista_do_modo() {
+        use crate::profiles::Perfil;
+        let dir = std::env::temp_dir().join(format!("acontese-formas-{}", std::process::id()));
+        for (perfil, w, h) in [(Perfil::Desempenho, 976, 544), (Perfil::Balanceado, 1120, 624), (Perfil::Qualidade, 1280, 720), (Perfil::Ultra, 1488, 832)] {
+            let mut cfg = Launcher { fila_paralela: true, ..Launcher::default() };
+            crate::profiles::aplicar(&mut cfg, perfil);
+            assert_eq!(render_do_modo(&cfg), Some((w, h)));
+            let v = env_motor(&cfg, &dir, 12);
+            let arquivo = dir.join(format!("formas_{w}x{h}.txt"));
+            assert!(v.contains(&("LARP_POOL_OWN".to_owned(), motor::caminho(&arquivo))));
+            assert!(v.contains(&("LARP_FOG_EARLY".to_owned(), "1".to_owned())));
+            assert_eq!(std::fs::read_to_string(&arquivo).unwrap(), formas_da_nevoa(w, h));
+        }
+        assert_eq!(formas_da_nevoa(1120, 624), "t1120x624x1m1f16u5\nt1120x624x1m1f3u5\nt1120x624x1m1f41u1\nt1120x624x1m1f61u5\nt280x624x1m1f42u5\nt560x312x1m1f34u1\n");
+        // O que o motor acrescentou não se perde.
+        let (cfg, arquivo) = (Launcher { fila_paralela: true, ..Launcher::default() }, dir.join("formas_1120x624.txt"));
+        std::fs::write(&arquivo, "do motor\n").unwrap();
+        env_motor(&cfg, &dir, 12);
+        assert_eq!(std::fs::read_to_string(&arquivo).unwrap(), "do motor\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn motor_novo_sem_a_fila_paralela_e_com_poucas_threads() {
+        let cfg = Launcher { fila_paralela: false, ..Launcher::default() };
+        let v = env_motor(&cfg, Path::new("/nao/existe"), 8);
+        assert_eq!(v, [("LARP_SUBRENDER_WORKERS", "5"), ("LARP_SUBRENDER_ASYNC", "1")].map(|(k, v)| (k.to_owned(), v.to_owned())));
     }
 
     #[test]
@@ -586,15 +730,16 @@ mod tests {
             let v = env_correcoes(&cfg);
             assert!(v.iter().all(|(k, _)| k != "LARP_COHERENT_VIEWS"));
             let nomes: Vec<&str> = v.iter().map(|(k, _)| k.as_str()).collect();
+            // As 2 áreas de sombra valem em todos os modos.
+            const SOMBRAS: [&str; 3] = ["LARP_PHASE_RATE", "LARP_VISUAL_SETTINGS", "LARP_TIMECYCLE_OVERRIDES"];
             if p == crate::profiles::Perfil::Desempenho {
-                assert!(nomes.is_empty());
+                assert_eq!(nomes, SOMBRAS);
             } else {
-                assert_eq!(nomes, ["LARP_OPAQUE_STATS", "LARP_AMBIENT_ROOM", "LARP_LOD_SCALE"]);
+                assert_eq!(nomes, [&["LARP_OPAQUE_STATS", "LARP_AMBIENT_ROOM", "LARP_LOD_SCALE"][..], &SOMBRAS].concat());
             }
         }
-        let cfg = Launcher { sombra_extra: true, correcoes: false, ..Launcher::default() };
-        let nomes: Vec<String> = env_correcoes(&cfg).into_iter().map(|(k, _)| k).collect();
-        assert_eq!(nomes, ["LARP_PHASE_RATE", "LARP_VISUAL_SETTINGS", "LARP_TIMECYCLE_OVERRIDES"]);
+        let cfg = Launcher { sombra_extra: false, correcoes: false, ..Launcher::default() };
+        assert!(env_correcoes(&cfg).is_empty());
     }
 
     #[test]

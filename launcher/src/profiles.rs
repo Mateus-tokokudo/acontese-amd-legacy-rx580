@@ -59,7 +59,7 @@ impl Perfil {
 
     pub fn descricao(self) -> &'static str {
         match self {
-            Perfil::Desempenho => "O mais rápido: imagem interna de 976x544 e só a correção da água. As outras correções de imagem ficam desligadas.",
+            Perfil::Desempenho => "O mais rápido: imagem interna de 976x544, com a correção da água e as sombras completas. As outras correções de imagem ficam desligadas.",
             Perfil::Balanceado => "O modo dos nossos testes na RX 580: todas as correções de imagem, com imagem interna de 1120x624.",
             Perfil::Qualidade => "Tudo do Balanceado com a imagem mais nítida: imagem interna de 1280x720. Perde alguns FPS.",
             Perfil::Ultra => "Não recomendado para jogar: imagem interna de 1488x832, bem mais pesada. Existe só para desenvolvimento.",
@@ -88,7 +88,7 @@ pub fn aplicar(cfg: &mut Launcher, perfil: Perfil) {
     }
     cfg.perfil = perfil.id().to_owned();
     cfg.correcoes = perfil != Perfil::Desempenho;
-    cfg.sombra_extra = false;
+    cfg.sombra_extra = true;
     cfg.console = "series-s".to_owned();
     cfg.resolution = "1920x1080".to_owned();
     cfg.stream_budget = "3000".to_owned();
@@ -230,7 +230,7 @@ mod tests {
         let mut cfg = Launcher::default();
         aplicar(&mut cfg, Perfil::Balanceado);
         cfg.exposure = 1.0;
-        cfg.sombra_extra = true;
+        cfg.sombra_extra = false;
         cfg.controls = "pad".to_owned();
         // O settings.ini do motor não guarda as opções que estão no padrão.
         cfg.game_extras.retain(|_, v| v != "default");
