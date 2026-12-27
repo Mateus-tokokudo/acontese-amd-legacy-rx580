@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! Orquestração da execução do `larp.exe`: valida pasta do jogo + motor +
 //! assinatura de DLLs, sincroniza `options.ini` / `settings.ini` / `menu_style.ini`
 //! / `controls.ini`, aplica variáveis `LARP_*` que não travam o menu F10 e
@@ -266,11 +269,11 @@ pub fn preparar_driver(cfg: &Launcher, _: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// O que o motor da 0.4.1 divide melhor e que depende deste PC ou do modo; o resto está no `rx580_env.txt`, que vence.
+/// O que o motor divide melhor e que depende deste PC ou do modo; o resto está no `rx580_env.txt`, que vence.
 fn env_motor(cfg: &Launcher, cache_dir: &Path, threads: usize) -> Vec<(String, String)> {
     let mut v = Vec::new();
     // Medido num Ryzen de 6 núcleos e 12 threads. Com menos, ficam as 5 threads de gravação que o jogo já tem.
-    v.push(("LARP_SUBRENDER_WORKERS", if threads >= 12 { "8" } else { "5" }.to_owned()));
+    v.push(("LARP_SUBRENDER_WORKERS", if threads >= 12 { "7" } else { "5" }.to_owned()));
     v.push(("LARP_SUBRENDER_ASYNC", "1".to_owned()));
     if threads >= 12 {
         v.push(("LARP_SUBRENDER_EARLY", "24".to_owned()));
@@ -346,7 +349,9 @@ fn env_correcoes(cfg: &Launcher) -> Vec<(String, String)> {
     }
     if cfg.sombra_extra {
         v.extend([
-            ("LARP_PHASE_RATE", "25:0;26:0;44:0;40:0".to_owned()),
+            // 24 (a área 2 do sol) em quadros alternados, e em todos quando o olho anda (o motor confere). A 21 (as sombras
+            // das lâmpadas) tem de ir em todo quadro: alternada, as sombras da noite piscavam e corriam atrás dos carros.
+            ("LARP_PHASE_RATE", "24:2;25:0;26:0;44:0;40:0".to_owned()),
             ("LARP_VISUAL_SETTINGS", arquivo("visual_sombra.txt")),
             ("LARP_TIMECYCLE_OVERRIDES", arquivo("tc_sombra.txt")),
         ]);

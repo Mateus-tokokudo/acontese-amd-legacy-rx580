@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! Assistente de configuração 1-clique: descoberta e validação da pasta do
 //! jogo por seu manifesto local,
 //! download/validação de NVIDIA Streamline/DLSS e Microsoft D3D12 Agility SDK,

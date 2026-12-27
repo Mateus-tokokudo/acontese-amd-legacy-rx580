@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! O desenho da janela. `Gfx` é o que as telas usam; quem desenha de fato é a `Tela` de cada sistema: Direct2D no
 //! Windows (`win.rs`) e um desenho próprio por software no Linux (`linux.rs`). As duas têm os mesmos métodos.
 //!

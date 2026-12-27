@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Equipe Acontese (Acontese AMD Legacy). Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! O driver RADV (Mesa) só no processo do jogo. No Windows ele é experimental: vem no pacote e entra por variáveis de
 //! ambiente, sem instalar nada e sem tocar no driver da AMD. Só é oferecido na combinação exata em que foi testado.
 //! No Linux o RADV já é o driver do sistema; o pacote traz o nosso, ajustado para a RX 580, que entra do mesmo jeito.

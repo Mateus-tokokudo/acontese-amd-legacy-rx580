@@ -10,11 +10,13 @@ Lançador para **Windows e Linux** e motor larp adaptado à Radeon RX 580 2048SP
 >
 > Chave Pix (aleatória): `76a6cd3e-9710-4a90-989d-432c4d7490e7`
 
+**Canais oficiais:** [página e downloads](https://git.gtahub.st/baianoleek2/acontese-amd-legacy) · [Discord, para acompanhar o projeto](https://discord.gg/Sc7HN8HXe)
+
 ## Baixar e jogar
 
 1. Baixe o instalador do seu sistema em [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases):
-   - Linux: `Instalar-AconteseAMDLegacy-0.4.1-linux-x64`, na versão 0.4.1
-   - Windows: `Instalar-AconteseAMDLegacy-0.4.0.exe`, na versão 0.4.0. A 0.4.1 para Windows ainda está em teste
+   - Linux: `Instalar-AconteseAMDLegacy-0.5.0-linux-x64`
+   - Windows: `Instalar-AconteseAMDLegacy-0.5.0.exe`
 2. Abra e siga as telas: idioma, pasta do jogo, modo de gráfico e o que instalar. O mod menu é opcional e pode ser posto ou tirado depois.
 3. Abra o launcher e clique em **Jogar**.
 
@@ -38,7 +40,7 @@ Os quatro são em 1920×1080 com DittoSR. A correção da água e, desde a 0.4.1
 | **Qualidade** | 1280×720 | Todas |
 | **Ultra qualidade** (não recomendado) | 1488×832 | Todas. Existe só para desenvolvimento |
 
-As correções: água sem espigões verdes e com a luz certa, pintura dos carros sem manchas, luz certa dentro das casas e árvores nítidas de longe. As sombras têm duas áreas, nítida de perto e com as árvores de longe. Desligar a segunda, em Gráficos, rende de 1 a 2 FPS.
+As correções: água sem espigões verdes e com a luz certa, pintura dos carros sem manchas, luz certa dentro das casas e à noite, e árvores nítidas de longe. As sombras têm duas áreas, nítida de perto e com as árvores de longe. Desligar a segunda, em Gráficos, rende de 1 a 2 FPS.
 
 ## Página Saves
 
@@ -66,10 +68,14 @@ O lançador confere a sua placa e só oferece o que se aplica a ela. Nada é fei
 
 RX 580 2048SP de 8 GB, 1080p, geração de quadros desligada:
 
-- **Linux, 0.4.1** (24/12/2026): no modo Balanceado, **26 a 30 FPS** na maior parte do tempo (30 é o limite), com quedas para 20 a 25 nos trechos mais pesados. Com o personagem parado na cidade, o modo Desempenho fica em cerca de 29 e o Qualidade, em 24. Com o driver do sistema no lugar do ajustado, o Balanceado cai para cerca de 22.
+- **Linux, 0.5.0** (27/12/2026): no modo Balanceado, de **28,5 a 30 FPS** com o personagem parado, conforme o lugar, e cerca de 28 girando a câmera sem parar, com quedas rápidas para perto de 20, às vezes menos. Na rua à noite, com trânsito, de 24 a 28.
+- **Linux, 0.4.1:** nas mesmas condições, de 26,2 a 28,5 FPS parado e de 25 a 28 girando a câmera. No modo Desempenho, cerca de 29 na cidade, e no Qualidade, 24. Com o driver do sistema no lugar do ajustado, o Balanceado cai para cerca de 22.
 - **Linux, 0.4.0** (modo Balanceado): cerca de 17 a 19 FPS na cidade.
 - **Windows, driver da AMD** (0.3.0): cerca de **15 FPS** na cidade e na praia.
+- **Windows, RADV** (versão de teste da 0.5.0): **18,4 FPS** na cidade com as contas de 16 bits, que agora vêm ligadas, contra 16,5 sem elas. Uma medida de cada.
 - **Windows, RADV com os 8 GB liberados** (0.4.0): em jogo livre ficou de 17 a 19% acima do driver da AMD em cenas de peso parecido. É um indício, não uma medida controlada.
+
+Esses números são de um PC com **Ryzen 5 5500**. O processador conta muito neste jogo: os de núcleos lentos, mesmo com muitos deles, como os Xeon E5 antigos, ficam bem abaixo. O Resizable BAR desligado na BIOS custa mais uns 2 FPS.
 
 ## O que há neste repositório
 
@@ -91,6 +97,7 @@ No Windows, use o Rust do `rust-toolchain.toml` e o Visual Studio Build Tools co
 
 ## Créditos
 
+- **Acontese AMD Legacy**, da **Equipe Acontese**: este lançador e os ajustes do motor e do driver para a RX 580.
 - **AconteseNvidia 1.3.0**, de **baianoleek** e **badDevelopper**, é a base do lançador.
 - **larp / LarpCity**, creditado no lançador a **gamingwithhomie** e contribuidores, fornece a base do motor, na linhagem do **larp de CNF** e do **VIctory de Marvisak**. Os créditos herdados atribuem melhorias de interface e compatibilidade ao **Darner de tyr0nsur**.
 - **LMScenova-Larp** e **victory-rx580** são as referências para compatibilidade com Polaris. O trabalho local também consultou e adaptou componentes do **vodka**.
@@ -99,15 +106,15 @@ No Windows, use o Rust do `rust-toolchain.toml` e o Visual Studio Build Tools co
 - **Proton** (Valve), **Wine**, **CachyOS** e **umu-launcher** (Open Wine Components) fazem o jogo abrir no Linux.
 - **vkd3d-proton**, **DXVK**, **AMD FidelityFX / FSR**, **DittoSR** (Vancete), **AMD D3D12 Memory Allocator**, **NVIDIA Image Scaling** e **roxmltree** são creditados com suas licenças e notas de procedência. [Procedência e licenças por componente](PROVENANCE.md)
 
-O lançador e os patches derivados do larp seguem GPL-3.0-or-later. Os patches do vkd3d-proton e do Mesa seguem a licença do componente de origem. [Licença principal](LICENSE)
+O lançador e os patches derivados do larp seguem GPL-3.0-or-later. Os patches do vkd3d-proton e do Mesa seguem a licença do componente de origem. Quem distribuir uma versão modificada deve manter o nosso crédito e avisar que não é a original: veja os [termos adicionais](PROVENANCE.md#termos-adicionais-gpl-30-seção-7). [Licença principal](LICENSE)
 
 ## English
 
 Launcher for **Windows and Linux** plus the larp engine adapted to the Radeon RX 580 2048SP (Polaris, 8 GB).
 
-> **Acontese is free, and always will be.** Some people are posing as the Acontese team and selling our port. Do not buy it: we do not sell anything. If someone charged you, it was a scam. This is the official page, and downloads are only in [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases).
+> **Acontese is free, and always will be.** Some people are posing as the Acontese team and selling our port. Do not buy it: we do not sell anything. If someone charged you, it was a scam. This is the official page, and downloads are only in [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases). Follow the project on [Discord](https://discord.gg/Sc7HN8HXe).
 
-1. Get the installer for your system from [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases): `Instalar-AconteseAMDLegacy-0.4.1-linux-x64` for Linux (version 0.4.1) or `Instalar-AconteseAMDLegacy-0.4.0.exe` for Windows (version 0.4.0; 0.4.1 for Windows is still being tested).
+1. Get the installer for your system from [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases): `Instalar-AconteseAMDLegacy-0.5.0-linux-x64` for Linux or `Instalar-AconteseAMDLegacy-0.5.0.exe` for Windows.
 2. Open it and follow the screens: language, game folder, graphics mode and what to install. It finds the game and installs **in the game folder**. If the game is on a Windows disk opened from Linux, or in a folder you cannot write to, it goes in a folder of yours instead.
 3. Open the launcher and press **Play**.
 

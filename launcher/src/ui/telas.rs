@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! As telas principais do Acontese AMD Legacy: Início (o título com o JOGAR, os perfis, o status
 //! do jogo, as novidades e o Acontese Performance Center ao vivo), Perfis e Gráficos, Controles, Desempenho e
 //! Configurações (opções agrupadas, com as alternativas à vista, mais o Changelog e o Sobre). E a barra fixa no pé da
@@ -1404,7 +1407,13 @@ fn changelog_tela(l: &mut L) {
 }
 
 /// Os créditos: o projeto, quem fez, o que fez e a licença.
-const CREDITOS: [(&str, &str, &str, &str); 9] = [
+const CREDITOS: [(&str, &str, &str, &str); 10] = [
+    (
+        "Acontese AMD Legacy",
+        "Equipe Acontese",
+        "Este launcher e os ajustes do motor e do driver para a RX 580. Página oficial: git.gtahub.st/baianoleek2/acontese-amd-legacy. Discord: discord.gg/Sc7HN8HXe",
+        "GPL-3.0-or-later",
+    ),
     ("VIctory", "Marvisak e contribuidores", "A camada de compatibilidade original: a base de tudo.", "GPL-3.0-or-later"),
     (
         "LARP",
@@ -1422,7 +1431,7 @@ const CREDITOS: [(&str, &str, &str, &str); 9] = [
     (
         "AconteseNvidia",
         "baianoleek & badDevelopper",
-        "Este launcher: o visual Leonida, o assistente, o Performance Center e os pacotes assinados.",
+        "O launcher de onde este nasceu: o visual Leonida, o assistente, o Performance Center e os pacotes assinados.",
         "GPL-3.0-or-later",
     ),
     ("vkd3d-proton", "Hans-Kristian Arntzen, Philip Rebohle, Valve e contribuidores", "Traduz o Direct3D 12 do motor para Vulkan. O pacote usa uma versão com ajustes para a RX 580.", "LGPL-2.1-or-later"),
@@ -1459,7 +1468,9 @@ fn sobre(l: &mut L) {
     let largura = |t: &str| gfx.medir(t, Estilo::Botao).0 + 56.0;
     let b1 = Ret::new(tx, r.y + 90.0, largura("Página do projeto"), 34.0);
     botao(gfx, l.est, l.alvos, b1, ic::ABRIR, "Página do projeto", EstiloBotao::Destaque, Acao::AbrirLink(crate::atualizar::PAGINA.to_owned()), false);
-    let b2 = Ret::new(b1.direita() + 10.0, b1.y, largura("Ver changelog"), 34.0);
+    let bd = Ret::new(b1.direita() + 10.0, b1.y, largura("Discord"), 34.0);
+    botao(gfx, l.est, l.alvos, bd, ic::GLOBO, "Discord", EstiloBotao::Secundario, Acao::AbrirLink(crate::atualizar::DISCORD.to_owned()), false);
+    let b2 = Ret::new(bd.direita() + 10.0, b1.y, largura("Ver changelog"), 34.0);
     botao(gfx, l.est, l.alvos, b2, ic::ESTRELA, "Ver changelog", EstiloBotao::Secundario, Acao::AbaSub(Pagina::Sistema, SUB_CHANGELOG), false);
     l.y += r.h + 16.0;
 
@@ -1470,11 +1481,15 @@ fn sobre(l: &mut L) {
                    redistribuir, desde que as versões modificadas continuem com o código aberto sob a mesma licença. \
                    Ele vem sem garantia de nenhum tipo.";
     let tw = l.w - 36.0;
-    let alt = gfx.altura_paragrafo(licenca, Estilo::Corpo, tw);
+    // Os termos adicionais da seção 7 da GPL, por extenso em PROVENANCE.md.
+    let termos = "Quem distribuir uma versão modificada deve manter o crédito e os links do Acontese AMD Legacy na tela de créditos e avisar que não é a versão original.";
+    let alt_licenca = gfx.altura_paragrafo(licenca, Estilo::Corpo, tw) + 8.0;
+    let alt = alt_licenca + gfx.altura_paragrafo(termos, Estilo::Corpo, tw);
     let r = Ret::new(l.x, l.y, l.w, 44.0 + alt + 60.0);
     theme::painel(gfx, r, 16.0);
     theme::titulo_secao(gfx, r.x + 18.0, r.y + 16.0, r.w - 36.0, ic::ESCUDO, "Licença");
-    gfx.paragrafo(licenca, Estilo::Corpo, Ret::new(r.x + 18.0, r.y + 44.0, tw, alt + 2.0), theme::TEXTO_DIM);
+    gfx.paragrafo(licenca, Estilo::Corpo, Ret::new(r.x + 18.0, r.y + 44.0, tw, alt_licenca), theme::TEXTO_DIM);
+    gfx.paragrafo(termos, Estilo::Corpo, Ret::new(r.x + 18.0, r.y + 44.0 + alt_licenca, tw, alt - alt_licenca + 2.0), theme::TEXTO_DIM);
     let b = Ret::new(r.x + 18.0, r.y + 44.0 + alt + 14.0, largura("Ler a licença"), 34.0);
     botao(gfx, l.est, l.alvos, b, ic::ARQUIVO, "Ler a licença", EstiloBotao::Secundario, Acao::AbrirLink(format!("{}/src/branch/main/LICENSE", crate::atualizar::PAGINA)), false);
     l.y += r.h + 16.0;

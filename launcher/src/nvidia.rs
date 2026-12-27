@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! Validação de assinaturas Authenticode (NVIDIA Streamline/DLSS, Microsoft
 //! D3D12 Agility SDK) e presença de binários opcionais (FSR 3.1, SDL3,
 //! MFGUnlocker com conferência SHA-256).

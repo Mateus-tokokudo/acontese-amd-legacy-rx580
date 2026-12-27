@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Equipe Acontese (Acontese AMD Legacy). Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! A página do que este PC precisa para o jogo. No Windows: a janela de 8 GB (mexe no registro) e o driver RADV
 //! (experimental), os dois só com aceite dos riscos. No Linux: o Proton, o teste da placa e o driver ajustado para a RX 580.
 

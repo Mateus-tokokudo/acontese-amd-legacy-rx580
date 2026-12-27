@@ -1,5 +1,79 @@
 # Histórico de alterações
 
+## 0.5.0
+
+Para Windows e Linux.
+
+### O que corrigimos na imagem
+
+- **A noite voltou.** Das 19h30 às 5h o céu ficava preto, os postes e os faróis quase sumiam, e personagens, árvores e prédios apareciam chapados, todos da mesma cor alaranjada. Agora o céu tem cor, a cidade acende e o pôr do sol fica roxo, como no jogo. A causa era nossa: uma luz mínima fixa, feita para os cômodos escuros, era mais forte que toda a luz da noite. Agora, na rua, ela nunca passa da metade da luz média da cena, e dentro das casas há um mínimo próprio, para nada ficar no breu. De dia a imagem é a mesma (`LARP_AMBIENT_FLOOR` e `LARP_AMBIENT_FLOOR_ROOM`).
+- **A TV dentro das casas não pisca mais.** Na 0.4.1 a tela apagava em vários quadros. O brilho das telas era calculado ao mesmo tempo em que outra parte da placa já o usava.
+- **A luz dentro das casas não muda mais de repente.** O motor só contava a luz do que estava na tela: ao girar a câmera, o cômodo clareava e escurecia de uma hora para a outra. Agora ele lembra das partes claras do cômodo que saíram da tela.
+
+### O que corrigimos no motor
+
+- **Memória da placa.** Ao entrar no mundo, o motor zerava três áreas dele e passava do fim delas, escrevendo por cima de memória que não era dele. Pode ter causado quedas raras: não temos como provar. O teste na placa mostra que agora ele para no lugar certo.
+
+### O que ganhamos em desempenho
+
+No Balanceado, **de 3 a 9% mais FPS parado e até 12% girando a câmera**, com a mesma resolução e as sombras completas. FPS médio com o personagem parado:
+
+| Lugar | 0.4.1 | 0.5.0 | Ganho |
+|---|---|---|---|
+| Varanda | 27,6 | **29,9** | +8% |
+| Rua | 26,3 | **28,6** | +9% |
+| Praia | 27,7 | **29,2** | +5% |
+| Cidade | 27,4 | **28,5** | +4% |
+| Praça | 28,9 | **29,8** | +3% |
+
+RX 580 2048SP de 8 GB, Ryzen 5 5500, Linux, saída em 1080p, geração de quadros desligada, mesmo save nas duas versões. O limite de FPS foi posto em 60 só para medir: o que vem ligado é 30.
+
+**Girar a câmera** era onde mais caía. Um minuto girando sem parar e virando para trás, com quanto desse minuto ficou abaixo de 25 FPS:
+
+| Lugar | 0.4.1: média / tempo abaixo de 25 | 0.5.0: média / tempo abaixo de 25 |
+|---|---|---|
+| Varanda | 24,9 FPS / 30 s | **27,9 FPS / 7 s** |
+| Rua | 28,1 FPS / 10 s | **28,5 FPS / 2 s** |
+
+Quedas rápidas para perto de 20 FPS, às vezes menos, ainda acontecem, principalmente dirigindo.
+
+De onde veio o ganho:
+
+- **Luz ambiente feita só pelo nosso motor** (`LARP_AMBIENT_ALONE`). Sem ray tracing, o jogo calculava uma luz que quase não aparecia na tela.
+- **Reflexo dos materiais foscos feito pelo nosso motor** (`LARP_AMBIENT_ROUGH=1`), no lugar de um dos cálculos mais caros do jogo.
+- **Sombras do sol ao longe em quadros alternados** (`LARP_PHASE_RATE`). Quando a câmera anda rápido, elas são refeitas em todos os quadros.
+- **Mais geometria pelo caminho rápido:** personagens e outros modelos ainda iam pelo caminho lento.
+- **Menos envios para a placa** em cada quadro.
+
+Cada mudança tirou de 0,5 a 2,3 ms por quadro no lugar em que foi medida. Não dá para somar tudo: o ganho muda de lugar para lugar, e as correções de imagem usaram uma parte dele.
+
+### Lançador
+
+- As opções novas já vêm ligadas nos quatro modos: não é preciso mexer em nada.
+- A gravação dos comandos usa 7 threads, e não 8, em processadores com 12 ou mais. O jogo precisa das que sobram.
+- As novidades desta versão aparecem no lançador nos sete idiomas.
+- O aviso da primeira abertura e a tela Sobre têm botão para o Discord do projeto, e o Acontese AMD Legacy entrou na lista de créditos.
+- **Licença:** continua GPL-3.0. Desde esta versão, quem distribuir uma cópia modificada deve manter o nosso crédito e avisar que não é a original. Os termos estão em `PROVENANCE.md`.
+- **Windows, com o driver RADV ligado em Correções:** o jogo usa as contas de 16 bits da placa. Na cidade foi de 16,5 para 18,4 FPS, numa medida só. Com o driver da AMD isso não muda.
+- **Trabalho em paralelo na placa** continua desligado no Windows: rendeu mais FPS nos testes, mas com pausas que ainda não entendemos.
+
+### Ao atualizar
+
+- Rode o instalador novo por cima. Saves, configurações e mod menu ficam.
+- A primeira partida prepara os shaders de novo, uma vez só.
+
+### Limitações conhecidas
+
+- **O processador conta muito.** Os números são de um Ryzen 5 5500. Processadores de núcleos lentos, mesmo com muitos deles, não chegam lá: num Xeon E5-2680 v4 com RX 580, uma pessoa relatou de 14 a 18 FPS na 0.4.1, e o registro mostra a placa parada, esperando o processador.
+- **Resizable BAR desligado custa cerca de 3 ms por quadro**, uns 2 FPS. Se a sua placa-mãe tiver a opção, ligue "Above 4G Decoding" e "Resizable BAR" na BIOS.
+- Testado em uma placa só, a RX 580 2048SP de 8 GB, no CachyOS e no Windows 11. O driver ajustado do Linux não foi testado na RX 580 de 2304SP.
+- **No Windows,** foi jogada uma versão de teste de dois dias antes. As correções da noite, da TV e da luz das casas só foram vistas no Linux, e o FPS é menor: 18,4 na cidade com o driver RADV, numa medida só.
+- Ao virar a câmera muito rápido podem aparecer quadradinhos claros por um instante, e o vidro do box do banheiro às vezes perde a textura por um quadro.
+- Às vezes aparecem quadradinhos escuros no céu, de dia. Ainda não achamos a causa.
+- Com o OBS gravando ou transmitindo, o jogo perde alguns FPS.
+- Trocar o upscaling pelo F10 durante uma tela de carregamento pode derrubar o jogo. Troque com o jogo já aberto.
+- O vidro da frente do aquário aparece rosado, e carros muito distantes usam modelos simples.
+
 ## 0.4.1
 
 Por enquanto só para Linux. No Windows, continue na 0.4.0.

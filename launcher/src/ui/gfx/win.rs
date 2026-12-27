@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! O desenho da janela: Direct2D (formas, degradês, camadas e as imagens de fundo), DirectWrite (texto e ícones) e
 //! WIC (o fundo em PNG ou JPG, decodificado numa thread à parte). As medidas são DIPs, pixels a 96 DPI: o Direct2D
 //! escala para a tela.

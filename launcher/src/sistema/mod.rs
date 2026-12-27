@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Equipe Acontese (Acontese AMD Legacy). Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! O que muda de um sistema para o outro e não é tela: avisos, abrir pastas e links, área de transferência e idioma.
 
 #[cfg(windows)]

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Equipe Acontese (Acontese AMD Legacy). Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! O instalador: o próprio lançador com o pacote (um ZIP) colado no fim do executável. Sem o ZIP, o mesmo programa é o
 //! lançador; com ele, abre as telas de instalação ([`crate::ui`]) ou instala direto (`--instalar <pasta do jogo>`).
 //!

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! Os saves: o que há aqui, trazer os de outra instalação ou port (procurando no computador, de uma pasta ou de um ZIP),
 //! os que vêm com o launcher e os backups.
 //!

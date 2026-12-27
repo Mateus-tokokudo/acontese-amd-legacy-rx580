@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! A identidade visual "Leonida" (roxo da noite, pôr do sol rosa→laranja) e os componentes da tela em Direct2D:
 //! painéis de vidro, botões, seletores, chaves, avisos, os gráficos e as peças do Início (pílulas, selos, caixas de
 //! números, barras de uso e o indicador ao vivo).

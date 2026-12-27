@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! HTTPS pelo WinHTTP no Windows e pelo curl no Linux (o TLS e o proxy do sistema, sem crate de rede): pedidos GET inteiros ou por
 //! faixa (`Range`), e o endereço final depois dos redirecionamentos (o GitHub manda as releases para outro servidor).
 

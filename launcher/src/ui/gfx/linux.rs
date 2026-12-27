@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! O desenho da janela no Linux, por software: as formas pelo tiny-skia, o texto pelo cosmic-text (`linux/texto.rs`) e
 //! as imagens de fundo em `linux/fundo.rs`. O modelo do visual é o `win.rs`: os mesmos métodos, as mesmas medidas.
 //!

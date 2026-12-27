@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Equipe Acontese (Acontese AMD Legacy). Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! O aviso de que o Acontese é gratuito: na primeira abertura de cada versão e em Configurações › Sobre. Em português,
 //! ele também diz como ajudar por Pix, que só existe no Brasil.
 
@@ -29,6 +31,8 @@ fn conteudo(gfx: &Gfx, est: &Estado, alvos: &mut Vec<Alvo>, x: f32, mut y: f32, 
     y += gfx.paragrafo(GOLPE, Estilo::Corpo, Ret::new(x, y, w, 200.0), theme::TEXTO) + 14.0;
     let r = Ret::new(x, y, largura("Página oficial"), 34.0);
     botao(gfx, est, alvos, r, ic::ABRIR, "Página oficial", EstiloBotao::Secundario, Acao::AbrirLink(crate::atualizar::PAGINA.to_owned()), false);
+    let d = Ret::new(r.direita() + 10.0, y, largura("Discord"), 34.0);
+    botao(gfx, est, alvos, d, ic::GLOBO, "Discord", EstiloBotao::Secundario, Acao::AbrirLink(crate::atualizar::DISCORD.to_owned()), false);
     if !com_pix() {
         return;
     }

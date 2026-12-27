@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! O hardware pelo Linux: `/sys` para a placa, `/proc` para a memória e a versão do Mesa pela biblioteca do RADV.
 
 use std::path::{Path, PathBuf};

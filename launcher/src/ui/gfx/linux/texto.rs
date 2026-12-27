@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Equipe Acontese (Acontese AMD Legacy). Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! O texto no Linux: o cosmic-text dispõe (junção das letras árabes, sentido da escrita, quebra e "…") e o swash
 //! desenha cada letra. Só valem as fontes embutidas (`launcher/fontes/`), para a tela sair igual em qualquer distribuição.
 

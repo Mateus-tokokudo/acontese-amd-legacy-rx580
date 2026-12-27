@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! Minimalist pure-Rust JSON parser (zero external dependencies) for GitHub
 //! Releases API responses and `LARP_TELEMETRY_JSONL` streams.
 

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! Atualização automática pelas Releases do GitHub. Acontese AMD Legacy: DESLIGADA (REPO e chave vazios) até o
 //! projeto ter repositório e chave próprios; antes apontava para as Releases do AconteseNvidia original.
 //! O launcher confere a última Release do repositório, baixa o pacote `.zip` e a
@@ -14,6 +17,8 @@ use crate::{config, launch, net, setup};
 pub const REPO: &str = "";
 /// A página do projeto, para os botões do Sobre.
 pub const PAGINA: &str = "https://git.gtahub.st/baianoleek2/acontese-amd-legacy";
+/// O Discord oficial, para acompanhar o projeto.
+pub const DISCORD: &str = "https://discord.gg/Sc7HN8HXe";
 const PREFIXO_PACOTE: &str = "acontese-amd-legacy-v";
 const SUFIXO_PACOTE: &str = "-win-x64.zip";
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Equipe Acontese (Acontese AMD Legacy). Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! A variante do nosso `d3d12core.dll` que aceita as baricêntricas na RX 580 com o RADV: três bytes do mesmo arquivo. O
 //! pacote traz só o normal (o do driver da AMD); a outra nasce dele, e as duas são conferidas por SHA-256.
 

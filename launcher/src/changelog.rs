@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! Notas do launcher, da versão mais recente para a mais antiga.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +35,19 @@ pub struct VersaoNotas {
 }
 
 pub const HISTORICO: &[VersaoNotas] = &[
+    VersaoNotas {
+        versao: "v0.5.0",
+        data: "27/12/2026",
+        titulo: "A noite de volta, TV sem piscar e mais FPS",
+        itens: &[
+            ItemMudanca { tag: TagMudanca::Correcao, texto: "A noite voltou: o céu, os postes, os faróis e as cores aparecem como no jogo. Antes, uma luz mínima fixa deixava tudo chapado e o céu preto." },
+            ItemMudanca { tag: TagMudanca::Correcao, texto: "A TV dentro das casas não pisca mais. Antes, a tela apagava em vários quadros." },
+            ItemMudanca { tag: TagMudanca::Correcao, texto: "A luz dentro das casas não muda mais de repente quando a câmera gira." },
+            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Mais FPS: a luz ambiente e os reflexos foscos agora são calculados pelo nosso motor, e as sombras de longe em quadros alternados." },
+            ItemMudanca { tag: TagMudanca::Correcao, texto: "O motor não escreve mais fora do lugar na memória da placa ao carregar o mundo." },
+            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Quem vem de uma versão anterior: a primeira partida prepara os shaders de novo, uma vez só." },
+        ],
+    },
     VersaoNotas {
         versao: "v0.4.1",
         data: "24/12/2026",

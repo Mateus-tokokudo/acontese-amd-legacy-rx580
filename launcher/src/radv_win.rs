@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Equipe Acontese (Acontese AMD Legacy). Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! O RADV no Windows: quando pode, como entra no processo do jogo e quando sai sozinho.
 //!
 //! Regras: só a combinação testada; nada é instalado; o driver da AMD continua no PC; o arquivo conferido por SHA-256;
@@ -137,6 +139,9 @@ pub fn ambiente(engine_dir: &Path, cache_dir: &Path) -> Vec<(String, String)> {
             ("LARP_LOOP_EXIT", "0"),
             ("LARP_JOIN_EDGES", "0"),
             ("LARP_BORDERLESS_EXACT", "1"),
+            // As contas de 16 bits da própria placa: 60,4 para 54,4 ms na cidade (25/12/2026). Sem `LARP_GCN_FLOAT`, que ainda não foi testado aqui.
+            ("LARP_F16_NATIVE", "1"),
+            ("LARP_LEGACY_NATIVE", "1"),
         ]
         .map(|(k, v)| (k.to_owned(), v.to_owned())),
     );

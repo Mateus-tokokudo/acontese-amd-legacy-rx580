@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! Janela principal nativa Win32 + Direct2D com o visual "Leonida":
 //! - imagens de fundo (as do launcher, as do usuário e a arte da cópia do jogo dele) e painéis de vidro
 //! - barra lateral com a marca, a navegação e o horizonte de Leonida no pé + barra superior arrastável

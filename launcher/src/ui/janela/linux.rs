@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Equipe Acontese (Acontese AMD Legacy). Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! A janela no Linux: winit (Wayland ou X11) com moldura própria, o quadro por software copiado pelo softbuffer,
 //! mouse, teclado e o controle por `/dev/input/js*`.
 

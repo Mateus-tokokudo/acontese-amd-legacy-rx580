@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Equipe Acontese (Acontese AMD Legacy). Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! O RADV ajustado para a RX 580, no Linux: o driver do Mesa com o nosso remendo (`third_party/mesa`), só no processo do
 //! jogo. Nada é instalado e o driver do sistema continua valendo para todo o resto.
 //!

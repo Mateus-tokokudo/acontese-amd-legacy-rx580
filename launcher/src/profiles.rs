@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
+// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! Os 4 modos de gráfico da RX 580. Todos usam a mesma base (Series S, 1920x1080, 30 FPS e as mesmas opções do jogo) e
 //! todos têm a correção da água, que vem do `rx580_env.txt` do pacote. O que muda de um para o outro é o tamanho em que
 //! a imagem é desenhada antes do upscaling e se as outras correções de imagem entram (`Launcher::correcoes`).

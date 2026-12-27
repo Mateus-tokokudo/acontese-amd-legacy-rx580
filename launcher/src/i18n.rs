@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Equipe Acontese (Acontese AMD Legacy). Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! Os idiomas do lançador. A chave de cada texto é o próprio texto em português que está no código: quem desenha chama
 //! `tr` (o `Gfx` já faz isso sozinho) e recebe a tradução, ou o português se ela faltar.
 //!
