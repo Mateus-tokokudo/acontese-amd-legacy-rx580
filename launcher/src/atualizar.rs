@@ -18,7 +18,7 @@ pub const REPO: &str = "";
 /// A página do projeto, para os botões do Sobre.
 pub const PAGINA: &str = "https://git.gtahub.st/baianoleek2/acontese-amd-legacy";
 /// O Discord oficial, para acompanhar o projeto.
-pub const DISCORD: &str = "https://discord.gg/Sc7HN8HXe";
+pub const DISCORD: &str = "https://discord.gg/nJYdTDy462";
 const PREFIXO_PACOTE: &str = "acontese-amd-legacy-v";
 const SUFIXO_PACOTE: &str = "-win-x64.zip";
 

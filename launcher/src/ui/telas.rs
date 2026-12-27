@@ -1411,7 +1411,7 @@ const CREDITOS: [(&str, &str, &str, &str); 10] = [
     (
         "Acontese AMD Legacy",
         "Equipe Acontese",
-        "Este launcher e os ajustes do motor e do driver para a RX 580. Página oficial: git.gtahub.st/baianoleek2/acontese-amd-legacy. Discord: discord.gg/Sc7HN8HXe",
+        "Este launcher e os ajustes do motor e do driver para a RX 580. Página oficial: git.gtahub.st/baianoleek2/acontese-amd-legacy. Discord: discord.gg/nJYdTDy462",
         "GPL-3.0-or-later",
     ),
     ("VIctory", "Marvisak e contribuidores", "A camada de compatibilidade original: a base de tudo.", "GPL-3.0-or-later"),
