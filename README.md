@@ -10,7 +10,7 @@ Lançador para **Windows e Linux** e motor larp adaptado à Radeon RX 580 2048SP
 >
 > Chave Pix (aleatória): `76a6cd3e-9710-4a90-989d-432c4d7490e7`
 
-**Canais oficiais:** [página e downloads](https://git.gtahub.st/baianoleek2/acontese-amd-legacy) · [Discord, para acompanhar o projeto](https://discord.gg/Sc7HN8HXe)
+**Canais oficiais:** [página e downloads](https://git.gtahub.st/baianoleek2/acontese-amd-legacy) · [Discord, para acompanhar o projeto](https://discord.gg/nJYdTDy462)
 
 ## Baixar e jogar
 
@@ -112,7 +112,7 @@ O lançador e os patches derivados do larp seguem GPL-3.0-or-later. Os patches d
 
 Launcher for **Windows and Linux** plus the larp engine adapted to the Radeon RX 580 2048SP (Polaris, 8 GB).
 
-> **Acontese is free, and always will be.** Some people are posing as the Acontese team and selling our port. Do not buy it: we do not sell anything. If someone charged you, it was a scam. This is the official page, and downloads are only in [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases). Follow the project on [Discord](https://discord.gg/Sc7HN8HXe).
+> **Acontese is free, and always will be.** Some people are posing as the Acontese team and selling our port. Do not buy it: we do not sell anything. If someone charged you, it was a scam. This is the official page, and downloads are only in [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases). Follow the project on [Discord](https://discord.gg/nJYdTDy462).
 
 1. Get the installer for your system from [Releases](https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases): `Instalar-AconteseAMDLegacy-0.5.0-linux-x64` for Linux or `Instalar-AconteseAMDLegacy-0.5.0.exe` for Windows.
 2. Open it and follow the screens: language, game folder, graphics mode and what to install. It finds the game and installs **in the game folder**. If the game is on a Windows disk opened from Linux, or in a folder you cannot write to, it goes in a folder of yours instead.

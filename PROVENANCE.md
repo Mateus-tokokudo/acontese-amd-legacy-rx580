@@ -35,7 +35,7 @@ Valem desde a 0.5.0 e só para as partes escritas pela Equipe Acontese: os arqui
 
 Quem distribuir essas partes, modificadas ou não, deve:
 
-1. **Manter o crédito** (seção 7, item b). As linhas de autoria ficam nos arquivos. Num programa com interface, a tela de créditos ou "Sobre" mantém "Acontese AMD Legacy, Equipe Acontese", com os endereços https://git.gtahub.st/baianoleek2/acontese-amd-legacy e https://discord.gg/Sc7HN8HXe.
+1. **Manter o crédito** (seção 7, item b). As linhas de autoria ficam nos arquivos. Num programa com interface, a tela de créditos ou "Sobre" mantém "Acontese AMD Legacy, Equipe Acontese", com os endereços https://git.gtahub.st/baianoleek2/acontese-amd-legacy e https://discord.gg/nJYdTDy462.
 2. **Não se passar pelo original** (seção 7, item c). Uma versão modificada diz isso à vista de quem usa, no programa e na página de download, com o nome Acontese AMD Legacy como origem.
 
 A licença não dá direito de usar o nome e o logotipo Acontese AMD Legacy como marca de outro projeto (seção 7, item e). Citar o nome para dar o crédito é permitido, e é o que se pede.
