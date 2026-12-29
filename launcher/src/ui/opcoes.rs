@@ -141,13 +141,17 @@ pub fn lista(chave: &str) -> &'static [&'static str] {
         "sync_interval" => &["default", "1", "2", "3", "4"],
         "stream_budget" => &["default", "2000", "3000", "4000", "5000", "6000"],
         "card_budget" => &["default", "4096", "6144", "8192", "10240", "12288"],
-        "upscaler" => &["default", "dlss", "fsr", "dittosr", "off"],
+        // As duas escolhas do Início: cada uma acerta mais de uma opção do motor.
+        "imagem" => &["dittosr", "fsr4 lite", "fsr4 on", "fsr"],
+        "quadros" => &["off", "mvfg", "fsr", "xess"],
+        "upscaler" => &["default", "dlss", "fsr", "dittosr", "xess", "off"],
+        "fsr4" => &["off", "lite", "on"],
         "upscaler_mode" => &["native", "ultra quality", "quality", "balanced", "performance", "ultra performance"],
         "scaling_mode" => &["default", "1/1", "1/2", "2/3", "3/4", "4/5", "5/6", "7/8", "9/10", "11/12", "14/15", "29/30"],
         "upscaler_sharpening" => &["default", "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1"],
         "taa" => &["default", "0", "1", "2"],
         "frame_generation" => &["off", "2x", "3x", "4x"],
-        "frame_generator" => &["default", "dlss", "fsr", "mvfg", "ditto"],
+        "frame_generator" => &["default", "dlss", "fsr", "mvfg", "ditto", "xess"],
         "fg_backend" => &["ngx", "streamline"],
         "reflex" => &["off", "on", "boost"],
         "texture_detail" => &["full", "1 level down", "2 levels down"],
@@ -197,7 +201,13 @@ pub fn atual(cfg: &Launcher, chave: &str) -> String {
         "sync_interval" => cfg.sync_interval.clone(),
         "stream_budget" => cfg.stream_budget.clone(),
         "card_budget" => cfg.card_budget.clone(),
+        "imagem" => match (cfg.upscaler.as_str(), cfg.fsr4.as_str()) {
+            ("fsr", m @ ("lite" | "on")) => format!("fsr4 {m}"),
+            (u, _) => u.to_owned(),
+        },
+        "quadros" => if cfg.frame_generation == "off" { "off" } else { &cfg.frame_generator }.to_owned(),
         "upscaler" => cfg.upscaler.clone(),
+        "fsr4" => cfg.fsr4.clone(),
         "upscaler_mode" => cfg.upscaler_mode.clone(),
         "scaling_mode" => cfg.scaling_mode.clone(),
         "upscaler_sharpening" => cfg.upscaler_sharpening.clone(),
@@ -267,7 +277,19 @@ pub fn definir(cfg: &mut Launcher, chave: &str, valor: &str) {
         "sync_interval" => cfg.sync_interval = valor.to_owned(),
         "stream_budget" => cfg.stream_budget = valor.to_owned(),
         "card_budget" => cfg.card_budget = valor.to_owned(),
+        "imagem" => match valor.strip_prefix("fsr4 ") {
+            Some(m) => (cfg.upscaler, cfg.fsr4) = ("fsr".to_owned(), m.to_owned()),
+            None => (cfg.upscaler, cfg.fsr4) = (valor.to_owned(), "off".to_owned()),
+        },
+        "quadros" if valor == "off" => cfg.frame_generation = "off".to_owned(),
+        "quadros" => {
+            if cfg.frame_generation == "off" {
+                cfg.frame_generation = "2x".to_owned();
+            }
+            cfg.frame_generator = valor.to_owned();
+        }
         "upscaler" => cfg.upscaler = valor.to_owned(),
+        "fsr4" => cfg.fsr4 = valor.to_owned(),
         "upscaler_mode" => cfg.upscaler_mode = valor.to_owned(),
         "scaling_mode" => cfg.scaling_mode = valor.to_owned(),
         "upscaler_sharpening" => cfg.upscaler_sharpening = valor.to_owned(),
@@ -312,7 +334,10 @@ pub fn definir(cfg: &mut Launcher, chave: &str, valor: &str) {
 
 /// Anda `passo` posições na lista da opção (dando a volta nas pontas).
 pub fn ciclar(cfg: &mut Launcher, chave: &str, passo: i32) {
-    let l = lista(chave);
+    let mut l = lista(chave);
+    if chave == "quadros" && !tem_xess(cfg) {
+        l = &l[..l.len() - 1];
+    }
     if l.is_empty() {
         return;
     }
@@ -323,6 +348,11 @@ pub fn ciclar(cfg: &mut Launcher, chave: &str, passo: i32) {
         None => n - 1,
     };
     definir(cfg, chave, l[novo as usize]);
+}
+
+/// As bibliotecas do XeSS estão ao lado do motor.
+pub fn tem_xess(cfg: &Launcher) -> bool {
+    cfg.engine_dir_for(crate::hardware::GpuVendor::Amd).join("xess").join("libxess.dll").is_file()
 }
 
 /// O nome em português do valor `valor` da opção `chave`.
@@ -358,10 +388,19 @@ pub fn rotulo(chave: &str, valor: &str) -> String {
         ("engine_channel", "amd") => Some("AMD"),
         ("display_mode", "windowed") => Some("Janela"),
         ("display_mode", "borderless" | "fullscreen") => Some("Sem bordas"),
-        ("upscaler" | "frame_generator", "dlss") => Some("DLSS"),
-        ("upscaler" | "frame_generator", "fsr") => Some("FSR 3.1"),
+        ("imagem" | "quadros" | "upscaler" | "frame_generator", "dlss") => Some("DLSS"),
+        ("imagem", "dittosr") => Some("Normal"),
+        ("imagem", "fsr4 lite") => Some("FSR 4 leve"),
+        ("imagem", "fsr4 on") => Some("FSR 4"),
+        ("quadros", "off") => Some("Desligada"),
+        ("quadros", "fsr") => Some("FSR"),
+        ("imagem" | "upscaler" | "frame_generator", "fsr") => Some("FSR 3.1"),
         ("upscaler", "dittosr") => Some("DittoSR"),
-        ("frame_generator", "mvfg") => Some("MVFG"),
+        ("quadros", "ditto") => Some("Ditto"),
+        ("quadros" | "frame_generator", "mvfg") => Some("MVFG"),
+        ("imagem" | "quadros" | "upscaler" | "frame_generator", "xess") => Some("XeSS"),
+        ("fsr4", "lite") => Some("Leve"),
+        ("fsr4", "on") => Some("Completo"),
         ("frame_generator", "ditto") => Some("Ditto"),
         ("upscaler_mode", "native") => Some("Nativo (DLAA)"),
         ("upscaler_mode", "ultra quality") => Some("Ultra qualidade"),
@@ -469,6 +508,23 @@ mod tests {
     }
 
     #[test]
+    fn as_escolhas_do_inicio_acertam_as_opcoes_do_motor() {
+        let mut c = Launcher::default();
+        for (valor, espera) in [("dittosr", ("dittosr", "off")), ("fsr4 lite", ("fsr", "lite")), ("fsr4 on", ("fsr", "on")), ("fsr", ("fsr", "off"))] {
+            definir(&mut c, "imagem", valor);
+            assert_eq!((c.upscaler.as_str(), c.fsr4.as_str()), espera);
+            assert_eq!(atual(&c, "imagem"), valor);
+        }
+        definir(&mut c, "quadros", "mvfg");
+        assert_eq!((c.frame_generation.as_str(), c.frame_generator.as_str()), ("2x", "mvfg"));
+        c.frame_generation = "3x".to_owned();
+        definir(&mut c, "quadros", "fsr");
+        assert_eq!((c.frame_generation.as_str(), c.frame_generator.as_str()), ("3x", "fsr"));
+        definir(&mut c, "quadros", "off");
+        assert_eq!((c.frame_generation.as_str(), atual(&c, "quadros").as_str()), ("off", "off"));
+    }
+
+    #[test]
     fn rotulos_em_portugues() {
         assert_eq!(rotulo("display_mode", "borderless"), "Sem bordas");
         assert_eq!(rotulo("frame_generation", "off"), "Desligado");
@@ -488,7 +544,7 @@ mod tests {
         let mut c = Launcher::default();
         for chave in [
             "language", "engine_channel", "console", "resolution", "display_mode", "frame_rate", "sync_interval", "stream_budget",
-            "card_budget", "upscaler", "upscaler_mode", "scaling_mode", "upscaler_sharpening", "taa",
+            "card_budget", "imagem", "quadros", "upscaler", "fsr4", "upscaler_mode", "scaling_mode", "upscaler_sharpening", "taa",
             "frame_generation", "frame_generator", "fg_backend", "reflex", "texture_detail", "pipeline_wait_ms",
             "exposure", "gamma", "motion_blur", "motion_blur_limit", "motion_blur_scale", "hud_placement",
             "hud_scale", "hdr_paper_white", "hdr_max_nits", "controls", "prompts", "mouse_camera", "mouse_sens",

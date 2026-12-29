@@ -890,11 +890,29 @@ impl Tela {
         Some(par)
     }
 
-    pub fn logo_marca(&self, r: Ret) {
-        let lado = r.w.min(r.h);
-        let marca = Ret::new(r.x + (r.w - lado) / 2.0, r.y + (r.h - lado) / 2.0, lado, lado);
-        self.arredondado(marca, lado / 4.0, Cor::hex(0xA72D38));
-        self.texto_meio("A", Estilo::Forte, marca, Alinha::Centro, Cor::hex(0xFFFFFF));
+    /// Figuras fechadas pintadas juntas com o degradê `nome`; uma dentro da outra, no sentido contrário, é um furo.
+    pub fn figuras(&self, nome: &'static str, figuras: &[Vec<(f32, f32)>], paradas: &[(f32, Cor)], de: (f32, f32), ate: (f32, f32)) {
+        let (Some(a), Some(g)) = (&self.alvo, self.gradiente(nome, paradas)) else { return };
+        let v = |p: (f32, f32)| Vector2::new(p.0, p.1);
+        // SAFETY: a geometria é da fábrica, montada e fechada aqui; o desenho é no alvo aberto.
+        unsafe {
+            let Ok(forma) = self.d2d.CreatePathGeometry() else { return };
+            let Ok(s) = forma.Open() else { return };
+            for f in figuras {
+                let Some((&primeiro, resto)) = f.split_first() else { continue };
+                s.BeginFigure(v(primeiro), D2D1_FIGURE_BEGIN_FILLED);
+                for &p in resto {
+                    s.AddLine(v(p));
+                }
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+            if s.Close().is_err() {
+                return;
+            }
+            g.SetStartPoint(v(de));
+            g.SetEndPoint(v(ate));
+            a.FillGeometry(&forma, &g, None::<&ID2D1Brush>);
+        }
     }
 
     /// Desenha a parte `parte` do fundo da janela `janela` (a imagem atual, com a troca suave da anterior, ou o pôr do

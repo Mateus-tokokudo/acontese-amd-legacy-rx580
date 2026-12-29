@@ -22,13 +22,13 @@ use crate::{icone, larp_cfg, launch, net, setup, sistema};
 const MARCA: &[u8; 16] = b"ACONTESE-PACOTE1";
 const RODAPE: u64 = 16 + 8 + 8 + 32;
 /// O lançador instalado.
-pub const NOME: &str = if cfg!(windows) { "AconteseAMDLegacy.exe" } else { "AconteseAMDLegacy-linux" };
+pub const NOME: &str = if cfg!(windows) { concat!(curto!(), ".exe") } else { concat!(curto!(), "-linux") };
 /// A lista do que instalamos, para atualizar e desinstalar sem tocar em mais nada.
 const LISTA: &str = "instalado.txt";
 const TEMPORARIA: &str = ".acontese-instalando";
 const TRAVA: &str = ".acontese-instalando.lock";
 /// O arquivo de ajustes que a documentação manda editar.
-const AJUSTES: &str = "AconteseAMDLegacy/rx580_env.txt";
+const AJUSTES: &str = concat!(curto!(), "/rx580_env.txt");
 /// O BLAKE3 do que veio na 0.3.0, que não tinha a lista de instalados.
 const AJUSTES_030: &str = "54c01b60df5ea2e49f6519c206bb45c68160b8a17d30552ee3bfc54e3959ebc4";
 /// O que os shaders costumam ocupar depois de umas horas de jogo.
@@ -130,11 +130,11 @@ pub enum Motivo {
 pub fn pasta_do_usuario() -> PathBuf {
     #[cfg(windows)]
     {
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Programs").join("AconteseAMDLegacy")
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Programs").join(curto!())
     }
     #[cfg(not(windows))]
     {
-        crate::proton::pasta().join("app")
+        crate::proton::pasta_da_edicao().join("app")
     }
 }
 
@@ -151,7 +151,7 @@ fn instalacao_anterior(jogo: &Path) -> Option<PathBuf> {
     #[cfg(windows)]
     let d = registro::onde()?;
     #[cfg(not(windows))]
-    let d = PathBuf::from(fs::read_to_string(crate::proton::pasta().join(crate::proton::ONDE)).ok()?.trim_end_matches('\n'));
+    let d = PathBuf::from(fs::read_to_string(crate::proton::pasta_da_edicao().join(crate::proton::ONDE)).ok()?.trim_end_matches('\n'));
     let de_outro_jogo = d != jogo && d.join("MicrosoftGame.Config").is_file();
     (instalado_em(&d) && !de_outro_jogo && da_para_gravar(&d)).then_some(d)
 }
@@ -179,13 +179,14 @@ pub fn destino_escolhido(pasta: &Path, jogo: &Path) -> (PathBuf, Motivo) {
     {
         return (pai.to_path_buf(), if pai == jogo { Motivo::PastaDoJogo } else { Motivo::Escolhida });
     }
-    let nossa = pasta.join(NOME).is_file() || pasta.file_name().is_some_and(|n| n == "AconteseAMDLegacy");
-    (if nossa { pasta.to_path_buf() } else { pasta.join("AconteseAMDLegacy") }, Motivo::Escolhida)
+    let nossa = pasta.join(NOME).is_file() || pasta.file_name().is_some_and(|n| n == curto!());
+    (if nossa { pasta.to_path_buf() } else { pasta.join(curto!()) }, Motivo::Escolhida)
 }
 
 /// Já há um Acontese em `destino`: instalar vira atualizar.
 pub fn instalado_em(destino: &Path) -> bool {
-    destino.join(config::PASTA_BASE).join("engine/amd/larp.exe").is_file()
+    let motor = destino.join(config::PASTA_BASE).join("engine/amd");
+    [config::MOTOR, config::MOTOR_ANTIGO].iter().any(|m| motor.join(m).is_file())
 }
 
 // ------------------------------------------------------------------ instalar
@@ -316,7 +317,9 @@ fn trocar_arquivos(
     }
     nomes.insert(NOME.to_owned());
     progresso(1, 1, "pondo os arquivos no lugar…");
-    let antiga = ler_lista(destino);
+    let mut antiga = ler_lista(destino);
+    // A 0.3.0 era um ZIP, sem lista: o motor dela ficaria sobrando ao lado do novo, que tem outro nome.
+    antiga.insert(format!("{}/engine/amd/{}", config::PASTA_BASE, config::MOTOR_ANTIGO));
     let guardado = guardar_ajustes(destino, &temp.join(AJUSTES));
     let ajustes = fs::read(temp.join(AJUSTES)).map(|b| format!("{AJUSTES}={}\n", blake3::hash(&b).to_hex())).unwrap_or_default();
     for n in &nomes {
@@ -370,7 +373,7 @@ pub fn instalar(e: &Escolhas, progresso: &mut dyn FnMut(u64, u64, &str), cancela
         avisos.push(if mod_instalado() {
             format!("O mod menu não foi atualizado: {m}. O que você já tinha continua.")
         } else {
-            format!("O mod menu não foi instalado: {m}. Dá para pôr depois, em Configurações.")
+            format!("O mod menu não foi instalado: {m}. Dá para pôr depois, na página Mods.")
         });
     }
     cfg.wizard_done = true;
@@ -388,7 +391,7 @@ pub fn instalar(e: &Escolhas, progresso: &mut dyn FnMut(u64, u64, &str), cancela
         avisos.push(m);
     }
     #[cfg(not(windows))]
-    let _ = gravar(&crate::proton::pasta().join(crate::proton::ONDE), format!("{}\n", e.destino.display()).as_bytes());
+    let _ = gravar(&crate::proton::pasta_da_edicao().join(crate::proton::ONDE), format!("{}\n", e.destino.display()).as_bytes());
     #[cfg(not(windows))]
     match crate::proton::instalar(progresso, cancelar) {
         Ok(_) => {}
@@ -399,13 +402,14 @@ pub fn instalar(e: &Escolhas, progresso: &mut dyn FnMut(u64, u64, &str), cancela
 
 // ------------------------------------------------------------------ mod menu
 
-const MOD_ZIP: &str = "indiano-mod-v1.0-acontese-0.4.0.zip";
+const MOD_ZIP: &str = "indiano-mod-v2.0-acontese-1.20.0.zip";
 const MOD_URL: &str =
-    "https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases/download/v0.4.0/indiano-mod-v1.0-acontese-0.4.0.zip";
+    "https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases/download/v1.20.0/indiano-mod-v2.0-acontese-1.20.0.zip";
 /// Os arquivos do mod dentro do ZIP dele e o BLAKE3 de cada um: outro conteúdo não é instalado.
-const MOD_ARQUIVOS: [(&str, &str); 2] = [
-    ("indiano_mod.dll", "b009a857eb5a7fe17f9fcee4c259aa6af269005ff77ff923614824ea1fea90aa"),
+const MOD_ARQUIVOS: [(&str, &str); 3] = [
+    ("indiano_mod.dll", "f1b712f37b3d5a2cf240df4c797eca6347612bf3a8ed26eba5847e0cbb33957a"),
     ("indiano.ini", "d157729e77c644101e28263bf987278e2661b5f3f5de340f34fc7c1d3ee0a91d"),
+    ("indiano_licencas.txt", "c92a60b5cec28b274bb23c2c090911e398f6906286550183156b14d26a04c7cf"),
 ];
 
 fn pasta_mods() -> PathBuf {
@@ -420,7 +424,7 @@ pub fn mod_instalado() -> bool {
 pub fn instalar_mod(progresso: &mut dyn FnMut(u64, u64, &str), cancelar: &AtomicBool) -> Result<(), String> {
     // Já está lá, e é este mesmo: atualizar sem internet não pode desligar o mod.
     let em_dia = fs::read(pasta_mods().join(MOD_ARQUIVOS[0].0)).is_ok_and(|d| blake3::hash(&d).to_hex().as_str() == MOD_ARQUIVOS[0].1);
-    if em_dia && pasta_mods().join(MOD_ARQUIVOS[1].0).is_file() {
+    if em_dia && MOD_ARQUIVOS.iter().all(|(n, _)| pasta_mods().join(n).is_file()) {
         return Ok(());
     }
     // Um ZIP de outra versão ao lado não impede de baixar o certo.
@@ -448,7 +452,7 @@ fn por_mod(zip: &[u8], pasta: &Path) -> Result<(), String> {
     }
     for (n, dados) in achados {
         // As teclas que a pessoa trocou no .ini ficam.
-        if n.ends_with(".dll") || !pasta.join(n).exists() {
+        if !n.ends_with(".ini") || !pasta.join(n).exists() {
             gravar(&pasta.join(n), &dados)?;
         }
     }
@@ -457,7 +461,7 @@ fn por_mod(zip: &[u8], pasta: &Path) -> Result<(), String> {
 
 pub fn remover_mod() -> Result<(), String> {
     let pasta = pasta_mods();
-    for n in [MOD_ARQUIVOS[0].0, MOD_ARQUIVOS[1].0, "indiano_mod.log"] {
+    for n in MOD_ARQUIVOS.iter().map(|(n, _)| *n).chain(["indiano_mod.log"]) {
         let p = pasta.join(n);
         if p.exists() {
             fs::remove_file(&p).map_err(|e| erro("apagar", &p, e))?;
@@ -493,14 +497,15 @@ fn apagar_instalacao(destino: &Path) -> Result<(), String> {
     let lista = ler_lista(destino);
     let mut pastas = BTreeSet::new();
     for n in lista.iter().map(String::as_str).chain([
-        "AconteseAMDLegacy/engine/amd/mods/indiano_mod.dll",
-        "AconteseAMDLegacy/engine/amd/mods/indiano.ini",
-        "AconteseAMDLegacy/engine/amd/mods/indiano_mod.log",
+        concat!(curto!(), "/engine/amd/mods/indiano_mod.dll"),
+        concat!(curto!(), "/engine/amd/mods/indiano.ini"),
+        concat!(curto!(), "/engine/amd/mods/indiano_licencas.txt"),
+        concat!(curto!(), "/engine/amd/mods/indiano_mod.log"),
     ]) {
         let _ = fs::remove_file(destino.join(n));
         pastas.extend(Path::new(n).ancestors().skip(1).filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf));
     }
-    for d in ["cache", "cache-radv", "logs"] {
+    for d in ["cache", "cache-radv", "logs", "mod-menu"] {
         let _ = fs::remove_dir_all(base.join(d));
     }
     let _ = fs::remove_dir_all(destino.join(TEMPORARIA));
@@ -554,7 +559,7 @@ pub fn desinstalar(perguntar: bool) -> i32 {
     }
     #[cfg(windows)]
     {
-        let copia = std::env::temp_dir().join("AconteseAMDLegacy-desinstalar.exe");
+        let copia = std::env::temp_dir().join(concat!(curto!(), "-desinstalar.exe"));
         let r = std::env::current_exe().and_then(|e| fs::copy(e, &copia)).and_then(|_| {
             let mut c = std::process::Command::new(&copia);
             c.arg("--desinstalar-de").arg(&destino).current_dir(std::env::temp_dir());
@@ -607,7 +612,7 @@ mod registro {
 
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_SZ, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW};
 
-    const CHAVE: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AconteseAMDLegacy";
+    const CHAVE: &str = concat!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\", curto!());
 
     fn largo(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(Some(0)).collect()
@@ -623,9 +628,9 @@ mod registro {
         let exe = destino.join(super::NOME).display().to_string();
         let texto = |s: &str| largo(s).iter().flat_map(|u| u.to_le_bytes()).collect::<Vec<u8>>();
         let ok = [
-            ("DisplayName", "Acontese AMD Legacy".to_owned()),
+            ("DisplayName", crate::edicao::NOME.to_owned()),
             ("DisplayVersion", env!("CARGO_PKG_VERSION").to_owned()),
-            ("Publisher", "VIctory Brasil".to_owned()),
+            ("Publisher", "Equipe Acontese".to_owned()),
             ("DisplayIcon", exe.clone()),
             ("InstallLocation", destino.display().to_string()),
             ("UninstallString", format!("\"{exe}\" --desinstalar")),
@@ -770,15 +775,15 @@ pub(crate) mod tests {
         fs::write(jogo.join("data.rpf"), b"do jogo").unwrap();
         let nada = AtomicBool::new(false);
 
-        let v1 = montado(&p, &[("AconteseAMDLegacy/engine/amd/larp.exe", b"um"), ("AconteseAMDLegacy/antigo/velho.txt", b"x"), (AJUSTES, b"A=1")]);
+        let v1 = montado(&p, &[(concat!(curto!(), "/engine/amd/larp.exe"), b"um"), (concat!(curto!(), "/antigo/velho.txt"), b"x"), (AJUSTES, b"A=1")]);
         assert_eq!(extrair(&v1, &jogo, &mut |_, _, _| {}, &nada).unwrap(), None);
         assert!(instalado_em(&jogo));
         assert_eq!(fs::read(jogo.join(NOME)).unwrap(), b"o programa");
-        fs::create_dir_all(jogo.join("AconteseAMDLegacy/data")).unwrap();
-        fs::write(jogo.join("AconteseAMDLegacy/data/save"), b"meu").unwrap();
+        fs::create_dir_all(jogo.join(concat!(curto!(), "/data"))).unwrap();
+        fs::write(jogo.join(concat!(curto!(), "/data/save")), b"meu").unwrap();
 
         // A versão nova troca o motor e tira o que não existe mais.
-        let v2 = montado(&p, &[("AconteseAMDLegacy/engine/amd/larp.exe", b"dois"), (AJUSTES, b"A=2")]);
+        let v2 = montado(&p, &[(concat!(curto!(), "/engine/amd/larp.exe"), b"dois"), (AJUSTES, b"A=2")]);
         assert_eq!(extrair(&v2, &jogo, &mut |_, _, _| {}, &nada).unwrap(), None);
         assert_eq!(fs::read(jogo.join(AJUSTES)).unwrap(), b"A=2");
 
@@ -792,12 +797,18 @@ pub(crate) mod tests {
         outro.lock().unwrap();
         assert!(extrair(&v2, &jogo, &mut |_, _, _| {}, &nada).is_err() && instalado_em(&jogo));
         drop(outro);
-        assert_eq!(fs::read(jogo.join("AconteseAMDLegacy/engine/amd/larp.exe")).unwrap(), b"dois");
-        assert!(!jogo.join("AconteseAMDLegacy/antigo/velho.txt").exists() && !jogo.join(TEMPORARIA).exists());
+        assert_eq!(fs::read(jogo.join(concat!(curto!(), "/engine/amd/larp.exe"))).unwrap(), b"dois");
+        assert!(!jogo.join(concat!(curto!(), "/antigo/velho.txt")).exists() && !jogo.join(TEMPORARIA).exists());
+
+        // Por cima da 0.3.0, que não tinha a lista, o motor de nome antigo sai.
+        fs::remove_file(jogo.join(curto!()).join(LISTA)).unwrap();
+        let v3 = montado(&p, &[(concat!(curto!(), "/engine/amd/AconteseLegacy.exe"), b"tres"), (AJUSTES, b"A=2")]);
+        extrair(&v3, &jogo, &mut |_, _, _| {}, &nada).unwrap();
+        assert!(!jogo.join(concat!(curto!(), "/engine/amd/larp.exe")).exists() && jogo.join(concat!(curto!(), "/engine/amd/AconteseLegacy.exe")).exists());
 
         apagar_instalacao(&jogo).unwrap();
-        assert!(!jogo.join(NOME).exists() && !jogo.join("AconteseAMDLegacy/engine").exists() && !jogo.join(AJUSTES).exists());
-        assert_eq!(fs::read(jogo.join("AconteseAMDLegacy/data/save")).unwrap(), b"meu");
+        assert!(!jogo.join(NOME).exists() && !jogo.join(concat!(curto!(), "/engine")).exists() && !jogo.join(AJUSTES).exists());
+        assert_eq!(fs::read(jogo.join(concat!(curto!(), "/data/save"))).unwrap(), b"meu");
         assert_eq!(fs::read(jogo.join("data.rpf")).unwrap(), b"do jogo");
         let _ = fs::remove_dir_all(&p);
     }
@@ -806,11 +817,11 @@ pub(crate) mod tests {
     fn cancelar_ou_pacote_ruim_nao_estraga_a_instalacao() {
         let p = pasta("ruim");
         let d = p.join("destino");
-        let v1 = montado(&p, &[("AconteseAMDLegacy/engine/amd/larp.exe", b"um")]);
+        let v1 = montado(&p, &[(concat!(curto!(), "/engine/amd/larp.exe"), b"um")]);
         extrair(&v1, &d, &mut |_, _, _| {}, &AtomicBool::new(false)).unwrap();
-        let intacto = || fs::read(d.join("AconteseAMDLegacy/engine/amd/larp.exe")).unwrap() == b"um" && !d.join(TEMPORARIA).exists();
+        let intacto = || fs::read(d.join(concat!(curto!(), "/engine/amd/larp.exe"))).unwrap() == b"um" && !d.join(TEMPORARIA).exists();
 
-        let v2 = montado(&p, &[("AconteseAMDLegacy/engine/amd/larp.exe", b"dois")]);
+        let v2 = montado(&p, &[(concat!(curto!(), "/engine/amd/larp.exe"), b"dois")]);
         assert!(extrair(&v2, &d, &mut |_, _, _| {}, &AtomicBool::new(true)).is_err());
         assert!(intacto());
 
@@ -831,7 +842,7 @@ pub(crate) mod tests {
         for ruim in ["", "../x", "a/../../x", "/etc/x", "C:/x", "a\\b", "./x"] {
             assert!(!dentro(ruim), "{ruim}");
         }
-        assert!(dentro("AconteseAMDLegacy/engine/amd/larp.exe"));
+        assert!(dentro(concat!(curto!(), "/engine/amd/larp.exe")));
         let p = pasta("fora");
         fs::write(p.join("l"), b"x").unwrap();
         fs::write(p.join("z"), zip(&[("../fora.txt", b"x")])).unwrap();
@@ -842,7 +853,7 @@ pub(crate) mod tests {
     #[test]
     fn mod_com_conteudo_diferente_nao_entra() {
         let p = pasta("mod");
-        let falso = zip(&[("x/indiano_mod.dll", b"outro"), ("x/indiano.ini", b"outro")]);
+        let falso = zip(&[("x/indiano_mod.dll", b"outro"), ("x/indiano.ini", b"outro"), ("x/indiano_licencas.txt", b"outro")]);
         assert!(por_mod(&falso, &p).is_err());
         assert!(por_mod(&zip(&[]), &p).is_err());
         assert_eq!(fs::read_dir(&p).unwrap().count(), 0);
@@ -880,8 +891,8 @@ pub(crate) mod tests {
     fn destino_escolhido_ganha_uma_pasta_nossa() {
         let j = Path::new("/jogos/GTA6");
         assert_eq!(destino_escolhido(j, j), (j.to_path_buf(), Motivo::PastaDoJogo));
-        assert_eq!(destino_escolhido(Path::new("/dados"), j).0, Path::new("/dados").join("AconteseAMDLegacy"));
+        assert_eq!(destino_escolhido(Path::new("/dados"), j).0, Path::new("/dados").join(curto!()));
         assert_eq!(destino_escolhido(Path::new("/dados/AconteseAMDLegacy"), j).0, Path::new("/dados/AconteseAMDLegacy"));
-        assert_eq!(destino_escolhido(&j.join("AconteseAMDLegacy"), j), (j.to_path_buf(), Motivo::PastaDoJogo));
+        assert_eq!(destino_escolhido(&j.join(curto!()), j), (j.to_path_buf(), Motivo::PastaDoJogo));
     }
 }

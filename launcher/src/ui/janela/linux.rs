@@ -22,7 +22,7 @@ use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 use super::gfx::Tela;
 use super::{Acao, App, Launcher, Modal, Pedido, TOPO, Tecla};
 
-const NOME: &str = "Acontese AMD Legacy";
+use crate::edicao::NOME;
 const PASSO: Duration = Duration::from_millis(33);
 const DUPLO_CLIQUE: Duration = Duration::from_millis(400);
 /// A largura das bordas que redimensionam, em DIPs.
@@ -406,6 +406,10 @@ fn ir_para(app: &mut App, tela: &str) {
         "graficos" => Pagina::Graficos,
         "controles" => Pagina::Controles,
         "saves" => Pagina::Saves,
+        "carros" | "mods" => {
+            app.est.subaba = u8::from(tela == "mods");
+            Pagina::Mods
+        }
         "desempenho" => Pagina::Telemetria,
         "sistema" => Pagina::Sistema,
         _ => {

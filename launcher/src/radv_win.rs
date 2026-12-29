@@ -167,7 +167,7 @@ pub fn escolher_core(engine_dir: &Path, radv: bool) -> Result<(), String> {
     let Ok(atual) = std::fs::read(&arquivo) else {
         return if radv { Err(format!("falta o {CORE} do pacote")) } else { Ok(()) };
     };
-    let sha = |b: &[u8]| crate::atualizar::sha256_bytes(b).map(|h| crate::atualizar::para_hex(&h)).unwrap_or_default();
+    let sha = crate::atualizar::sha256_hex;
     let novo = match crate::vkd3d::variante(&atual, radv, sha) {
         Ok(Some(novo)) => novo,
         Ok(None) => return Ok(()),

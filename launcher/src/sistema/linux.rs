@@ -11,8 +11,8 @@ fn rodar(programa: &str, args: &[&str]) -> Option<bool> {
 /// Um aviso com OK.
 pub fn avisar(texto: &str) {
     eprintln!("{texto}");
-    let _ = rodar("kdialog", &["--title", "Acontese AMD Legacy", "--msgbox", texto])
-        .or_else(|| rodar("zenity", &["--warning", "--no-markup", "--title", "Acontese AMD Legacy", "--text", texto]))
+    let _ = rodar("kdialog", &["--title", crate::edicao::NOME, "--msgbox", texto])
+        .or_else(|| rodar("zenity", &["--warning", "--no-markup", "--title", crate::edicao::NOME, "--text", texto]))
         .or_else(|| rodar("xmessage", &["-center", texto]));
 }
 
@@ -23,8 +23,8 @@ pub fn tem_dialogo() -> bool {
 
 /// Uma pergunta de sim ou não. Sem nenhum programa de diálogo instalado, a resposta é "não".
 pub fn confirmar(texto: &str) -> bool {
-    rodar("kdialog", &["--title", "Acontese AMD Legacy", "--warningyesno", texto])
-        .or_else(|| rodar("zenity", &["--question", "--no-markup", "--default-cancel", "--title", "Acontese AMD Legacy", "--text", texto]))
+    rodar("kdialog", &["--title", crate::edicao::NOME, "--warningyesno", texto])
+        .or_else(|| rodar("zenity", &["--question", "--no-markup", "--default-cancel", "--title", crate::edicao::NOME, "--text", texto]))
         .unwrap_or(false)
 }
 
@@ -60,7 +60,7 @@ pub fn jogo_aberto() -> bool {
     procs.flatten().filter(|p| p.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit())).any(|p| {
         std::fs::read(p.path().join("cmdline")).is_ok_and(|c| {
             let mut args = c.split(|&b| b == 0).map(|a| String::from_utf8_lossy(a).to_ascii_lowercase());
-            args.next().is_some_and(|a| a.ends_with("larp.exe")) && args.next().as_deref() == Some("run")
+            args.next().is_some_and(|a| crate::config::eh_o_motor(a.rsplit(['\\', '/']).next().unwrap_or_default())) && args.next().as_deref() == Some("run")
         })
     })
 }

@@ -5,7 +5,7 @@
 //! jogo por seu manifesto local,
 //! download/validação de NVIDIA Streamline/DLSS e Microsoft D3D12 Agility SDK,
 //! configuração UAC do NVIDIA Shader Heap (`larp.exe nv-profile`), preparo de
-//! pipelines (`LARP_PRELOAD=1`) e pacote de suporte (`larp.exe zip-logs`).
+//! pipelines (`LARP_PRELOAD=1`).
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -688,39 +688,6 @@ mod preload_tests {
         let child = crate::sistema::sem_janela(&mut cmd).spawn().unwrap();
         acompanhar_preload(child, &AtomicBool::new(false), None, &mut || {}).unwrap();
     }
-}
-
-pub fn exportar_zip_logs(cfg: &Launcher, vendor: crate::hardware::GpuVendor) -> Result<PathBuf, String> {
-    let engine = cfg.engine_path_for(vendor);
-    if !engine.is_file() {
-        return Err(format!("motor não encontrado em {}", engine.display()));
-    }
-    let out = motor::comando(cfg, &engine)?
-        .arg("zip-logs")
-        .current_dir(crate::config::base_dir())
-        .env("LARP_DATA_DIR", motor::caminho(&cfg.data_path()))
-        .env("LARP_CACHE_DIR", motor::caminho(&cfg.cache_path()))
-        .output()
-        .map_err(|e| format!("falha ao rodar larp zip-logs: {e}"))?;
-    let combined = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    if !out.status.success() {
-        return Err(format!("zip-logs falhou: {}", combined.trim()));
-    }
-    // Procura o arquivo .zip mais recente em logs\
-    let logs_dir = cfg.logs_path();
-    let newest = std::fs::read_dir(&logs_dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|ext| ext == "zip"))
-        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
-        .map(|e| e.path());
-    newest.ok_or_else(|| "pacote de logs criado, verifique a pasta logs\\".to_owned())
 }
 
 // --- Utilitários ZIP + CRC32 + Downloads Oficiais (Streamline & Agility SDK) ---

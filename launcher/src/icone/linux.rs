@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-const NOME: &str = "acontese-amd-legacy.desktop";
+use crate::edicao::DESKTOP as NOME;
 
 /// Um caminho entre aspas, com o que o formato `Exec` pede.
 fn entre_aspas(p: &Path) -> String {
@@ -27,7 +27,8 @@ fn criar_em(pasta: &Path, exe: &Path) -> Result<PathBuf, String> {
     let destino = pasta.join(NOME);
     let icone = exe.with_file_name(crate::config::PASTA_BASE).join("icone.png");
     let texto = format!(
-        "[Desktop Entry]\nType=Application\nName=Acontese AMD Legacy\nExec={}\nPath={}\nIcon={}\nCategories=Game;\nTerminal=false\n",
+        "[Desktop Entry]\nType=Application\nName={}\nExec={}\nPath={}\nIcon={}\nCategories=Game;\nTerminal=false\n",
+        crate::edicao::NOME,
         entre_aspas(exe).replace('\\', "\\\\"),
         exe.parent().unwrap_or(Path::new("/")).display(),
         if icone.is_file() { icone.to_string_lossy().into_owned() } else { "applications-games".to_owned() },
@@ -47,6 +48,12 @@ fn pastas() -> Option<(PathBuf, Option<PathBuf>)> {
     let mesa = std::process::Command::new("xdg-user-dir").arg("DESKTOP").output().ok();
     let mesa = mesa.map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim())).filter(|p| p.is_dir() && *p != casa);
     Some((dados.join("applications"), mesa))
+}
+
+/// Onde os navegadores guardam o que se baixa.
+pub fn pasta_downloads() -> Option<PathBuf> {
+    let p = std::process::Command::new("xdg-user-dir").arg("DOWNLOAD").output().ok()?;
+    Some(PathBuf::from(String::from_utf8_lossy(&p.stdout).trim())).filter(|p| p.is_dir()).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join("Downloads")))
 }
 
 /// Cria os atalhos do lançador no menu de aplicativos e na área de trabalho.

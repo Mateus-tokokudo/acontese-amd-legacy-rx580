@@ -267,6 +267,36 @@ fn caixa(src: &[u8], dst: &mut [u8], w: usize, h: usize, raio: usize, horizontal
 }
 
 
+/// A marca num quadro de 64 por 64, já cortada pela lâmina: o contorno e o furo do "A" acima do corte e abaixo dele.
+fn marca() -> Vec<Vec<(f32, f32)>> {
+    const CONTORNO: [(f32, f32); 8] = [(24.0, 6.0), (43.0, 6.0), (58.0, 58.0), (43.0, 58.0), (40.4, 48.0), (22.0, 48.0), (17.0, 58.0), (2.0, 58.0)];
+    const FURO: [(f32, f32); 3] = [(34.5, 19.0), (26.0, 37.0), (38.0, 37.0)];
+    // A lâmina desce 14 da direita para a esquerda e tem 5 de altura.
+    let acima = |p: (f32, f32)| 44.0 - 14.0 / 64.0 * p.0 - p.1;
+    let abaixo = |p: (f32, f32)| p.1 - (49.0 - 14.0 / 64.0 * p.0);
+    let cortar = |f: &[(f32, f32)], lado: &dyn Fn((f32, f32)) -> f32| {
+        let mut fica = Vec::new();
+        for i in 0..f.len() {
+            let (a, b) = (f[i], f[(i + 1) % f.len()]);
+            let (da, db) = (lado(a), lado(b));
+            if da >= 0.0 {
+                fica.push(a);
+            }
+            if (da >= 0.0) != (db >= 0.0) {
+                let t = da / (da - db);
+                fica.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+            }
+        }
+        fica
+    };
+    let mut figuras = Vec::new();
+    for lado in [&acima as &dyn Fn((f32, f32)) -> f32, &abaixo] {
+        figuras.extend([&CONTORNO[..], &FURO].map(|f| cortar(f, lado)));
+    }
+    figuras.retain(|f| f.len() > 2);
+    figuras
+}
+
 /// O desenho que as telas usam: traduz, espelha (em árabe) e passa para a `Tela` do sistema.
 pub struct Gfx {
     t: Tela,
@@ -405,8 +435,17 @@ impl Gfx {
     pub fn tick_fundos(&mut self) -> bool {
         self.t.tick_fundos()
     }
+    /// A marca do Acontese no meio de `r`: o "A" inclinado, cortado por uma lâmina, com as cores do pôr do sol. É a mesma
+    /// que o motor desenha no F9 e no F10 (`larp-gpu/src/overlay/tema.rs`, `mark`) e a do ícone (`icone/gerar.py`).
     pub fn logo_marca(&self, r: Ret) {
-        self.t.logo_marca(self.m(r));
+        let r = self.m(r);
+        let lado = r.w.min(r.h);
+        let (x, y) = (r.x + (r.w - lado) / 2.0, r.y + (r.h - lado) / 2.0);
+        let mut figuras = marca();
+        for p in figuras.iter_mut().flatten() {
+            *p = (x + p.0 * lado / 64.0, y + p.1 * lado / 64.0);
+        }
+        self.t.figuras("marca", &figuras, &super::theme::POR_DO_SOL, (x, y), (x + lado, y + lado));
     }
 
     /// Uma linha de texto em `r` (cortada com "…" se não couber); volta a largura e a altura do texto.
@@ -439,6 +478,14 @@ impl Gfx {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_marca_e_cortada_pela_lamina() {
+        let f = marca();
+        assert_eq!(f.len(), 3, "em cima o contorno e o furo, embaixo só o contorno");
+        let na_lamina = |p: &(f32, f32)| (44.01 - 14.0 / 64.0 * p.0 < p.1) && (p.1 < 48.99 - 14.0 / 64.0 * p.0);
+        assert!(f.iter().flatten().all(|p| !na_lamina(p) && (0.0..=64.0).contains(&p.0) && (0.0..=64.0).contains(&p.1)));
+    }
 
     #[test]
     fn desfoque_mantem_imagem_lisa() {

@@ -33,6 +33,21 @@ pub fn baixar_pequeno(url: &str, cancelar: &std::sync::atomic::AtomicBool) -> Re
     }
 }
 
+/// Baixa um arquivo grande para `destino`; quem chama confere a assinatura dele. Fora da trava abaixo.
+pub fn baixar_arquivo(url: &str, destino: &std::path::Path, progress: &mut dyn FnMut(u64), cancelar: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let _ = cancelar;
+        let r = plataforma::get(url, None, true, progress)?;
+        if r.status != 200 {
+            return Err(format!("o servidor respondeu HTTP {}", r.status));
+        }
+        std::fs::write(destino, r.body).map_err(|e| format!("não deu para gravar {}: {e}", destino.display()))
+    }
+    #[cfg(not(windows))]
+    baixar(url, destino, None, progress, cancelar)
+}
+
 const REDE_DESLIGADA: bool = true;
 
 /// Uma resposta: status, corpo e os cabeçalhos pedidos.
@@ -46,7 +61,7 @@ pub struct Reply {
 /// GET de `url` (`range`: bytes de..até, inclusive). `follow`: segue redirecionamentos sozinho. `progress` recebe os
 /// bytes lidos até agora.
 pub fn get(url: &str, range: Option<(u64, u64)>, follow: bool, progress: &mut dyn FnMut(u64)) -> Result<Reply, String> {
-    // acontese-amdlegacy: nada de atualização automática nem download do motor; o que o pacote usa já vem nele.
+    // acontese-amdlegacy: o que o pacote usa já vem nele; as atualizações vêm por `baixar_arquivo`.
     if REDE_DESLIGADA {
         return Err(format!("rede desligada neste build local (acontese-amdlegacy): {url}"));
     }

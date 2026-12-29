@@ -48,7 +48,7 @@ pub fn pagina(l: &mut L) {
     l.secao(ic::BAIXAR, "Trazer os seus saves", 3 + achados.len().min(LINHAS) + usize::from(nada || mais > 0));
     l.acao(
         "Procurar neste computador",
-        "Acha os saves do larp, VIctory, vodka, Darner, LMScenova e das versões antigas do Acontese. Só lê: nada é mudado",
+        "Acha os saves das versões antigas do Acontese e de outras instalações do jogo neste PC. Só lê: nada é mudado",
         ic::SYNC,
         "Procurar",
         EstiloBotao::Destaque,

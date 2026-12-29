@@ -2,19 +2,21 @@
 // Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
 // Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
 //! Acontese AMD Legacy — lançador portátil em Rust nativo (Win32 e Direct2D)
-//! para o motor LARP.
+//! para o motor.
 //!
 //! Uso:
 //! - Sem argumentos: abre a interface gráfica (ou o Assistente de Primeiros Passos).
 //! - `--play`: inicia o jogo diretamente com as configurações salvas.
 //! - `--tela <n>.<m>` e `--idioma <tag>`: abre a janela direto numa tela, para as fotos dos testes.
 //! - `--criar-exe-direto <destino>`: grava um executável que abre o jogo direto por este lançador.
-//! - `--gerar-chave <pasta>` / `--assinar <zip> <priv.bin>` / `--conferir <zip>`:
-//!   ferramentas de assinatura ECDSA P-256 para Releases do GitHub.
+//! - `--gerar-chave <pasta>` / `--assinar <instalador> <chave privada>`: para quem publica as versões (`atualizar`).
 
 #![windows_subsystem = "windows"]
 
+#[macro_use]
+mod edicao;
 mod atualizar;
+mod carros;
 mod changelog;
 mod config;
 // A tela da correção ainda vai chamar o resto.
@@ -30,6 +32,7 @@ mod instalador;
 mod json;
 mod larp_cfg;
 mod launch;
+mod mods;
 mod net;
 mod motor;
 mod nvidia;
@@ -42,6 +45,7 @@ mod vkd3d;
 mod saves;
 mod setup;
 mod sistema;
+mod suporte;
 mod telemetry;
 mod ui;
 
@@ -58,6 +62,15 @@ fn main() {
     {
         let r = instalador::montar(Path::new(lancador), Path::new(zip), Path::new(saida));
         std::process::exit(r.map_or_else(|e| { eprintln!("{e}"); 1 }, |()| 0));
+    }
+    // De quem publica as versões (`atualizar`).
+    let chaves = match args.get(1).map(String::as_str) {
+        Some("--gerar-chave") => args.get(2).map(|pasta| atualizar::gerar_chave(Path::new(pasta)).map(|(privada, publica)| format!("Chave privada (não mande a ninguém): {}\nChave pública: {}", privada.display(), publica.display()))),
+        Some("--assinar") => args.get(2).zip(args.get(3)).map(|(a, chave)| atualizar::assinar(Path::new(a), Path::new(chave)).map(|s| s.display().to_string())),
+        _ => None,
+    };
+    if let Some(r) = chaves {
+        std::process::exit(r.map_or_else(|e| { eprintln!("{e}"); 1 }, |m| { println!("{m}"); 0 }));
     }
     if instalador::incompleto() {
         message_box("O instalador está incompleto ou foi alterado. Baixe de novo.");
@@ -79,7 +92,7 @@ fn main() {
     if !args.iter().any(|a| {
         matches!(
             a.as_str(),
-            "--abrir-launcher" | "--gerar-chave" | "--assinar" | "--conferir" | "--criar-exe-direto"
+            "--abrir-launcher" | "--criar-exe-direto"
         )
     }) && let Ok(atual) = std::env::current_exe()
         && let Some(alvo) = icone::ler_alvo_exe_direto(&atual)
@@ -145,7 +158,7 @@ fn main() {
     let preparado = setup::preparar_primeiro_uso(&mut cfg);
     let jogar = args.iter().any(|a| a == "--play");
     let abre_janela = !args.iter().skip(1).any(|a| {
-        matches!(a.as_str(), "--play" | "--simular" | "--gerar-chave" | "--assinar" | "--conferir" | "--criar-exe-direto")
+        matches!(a.as_str(), "--play" | "--simular" | "--criar-exe-direto")
     });
     if (jogar || abre_janela)
         && !so_simular
@@ -200,48 +213,6 @@ fn main() {
         return;
     }
 
-    if let Some(i) = args.iter().position(|a| a == "--gerar-chave") {
-        let Some(pasta) = args.get(i + 1) else { return };
-        match atualizar::gerar_chave(Path::new(pasta)) {
-            Ok((privada, publica)) => message_box(&format!(
-                "Chaves ECDSA P-256 criadas.\n\nPRIVADA (nunca publicar):\n{}\n\nPÚBLICA:\n{}",
-                privada.display(),
-                publica.display()
-            )),
-            Err(e) => {
-                message_box(&e);
-                std::process::exit(1);
-            }
-        }
-        return;
-    }
-
-    if let Some(i) = args.iter().position(|a| a == "--assinar") {
-        let (Some(zip), Some(chave)) = (args.get(i + 1), args.get(i + 2)) else {
-            std::process::exit(2);
-        };
-        match atualizar::assinar_pacote(Path::new(zip), Path::new(chave)) {
-            Ok(_) => std::process::exit(0),
-            Err(e) => {
-                let _ = std::fs::write(format!("{zip}.sig.erro.txt"), e);
-                std::process::exit(1);
-            }
-        }
-    }
-
-    if let Some(i) = args.iter().position(|a| a == "--conferir") {
-        let Some(zip) = args.get(i + 1) else {
-            std::process::exit(2);
-        };
-        match atualizar::conferir_pacote(Path::new(zip)) {
-            Ok(()) => std::process::exit(0),
-            Err(e) => {
-                let _ = std::fs::write(format!("{zip}.sig.erro.txt"), e);
-                std::process::exit(1);
-            }
-        }
-    }
-
     if let Some(i) = args.iter().position(|a| a == "--criar-exe-direto") {
         let Some(destino) = args.get(i + 1) else {
             std::process::exit(2);
@@ -256,7 +227,7 @@ fn main() {
         }
     }
 
-    atualizar::limpar_restos(&cfg.engine_path());
+    atualizar::limpar_restos();
     if !config::file().exists() {
         let _ = cfg.save();
     }

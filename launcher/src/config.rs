@@ -34,6 +34,10 @@ pub struct Launcher {
     pub sombra_extra: bool,
     /// O mod menu, se a DLL dele estiver no pacote.
     pub mod_menu: bool,
+    /// Os carros de mod da pasta `mods`, entregues ao jogo pelo Car Loader.
+    pub carros: bool,
+    /// Os outros mods ligados, separados por `|` (ver `mods`).
+    pub mods_ligados: String,
     /// Windows: usar o driver RADV só no processo do jogo (experimental). No Linux ele já é o driver do sistema.
     pub radv: bool,
     /// Linux: o RADV ajustado para a RX 580 que vem no pacote: "auto" (só na placa testada), "on" ou "off".
@@ -52,6 +56,8 @@ pub struct Launcher {
     pub frame_rate: String,
     pub sync_interval: String,
     pub upscaler: String,
+    /// O FSR 4 nas placas em que a AMD não o oferece, com `upscaler = fsr`: `off`, `on` ou `lite`.
+    pub fsr4: String,
     pub upscaler_mode: String,
     pub scaling_mode: String,
     pub upscaler_sharpening: String,
@@ -122,7 +128,7 @@ impl Default for Launcher {
         let base = base_dir();
         Self {
             game_dir: String::new(),
-            engine: base.join("engine").join("larp.exe").to_string_lossy().into_owned(),
+            engine: base.join("engine").join(MOTOR).to_string_lossy().into_owned(),
             engine_channel: "auto".to_owned(),
             data_dir: dados_dir().join("data").to_string_lossy().into_owned(),
             cache_dir: dados_dir().join("cache").to_string_lossy().into_owned(),
@@ -138,6 +144,8 @@ impl Default for Launcher {
             correcoes: true,
             sombra_extra: true,
             mod_menu: false,
+            carros: false,
+            mods_ligados: String::new(),
             radv: false,
             driver_ajustado: "auto".to_owned(),
             fila_paralela: cfg!(not(windows)),
@@ -151,6 +159,7 @@ impl Default for Launcher {
             frame_rate: "60".to_owned(),
             sync_interval: "default".to_owned(),
             upscaler: "default".to_owned(),
+            fsr4: "off".to_owned(),
             upscaler_mode: "performance".to_owned(),
             scaling_mode: "default".to_owned(),
             upscaler_sharpening: "off".to_owned(),
@@ -233,13 +242,28 @@ pub fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// O motor do jogo; até a 0.5.0 ele se chamava [`MOTOR_ANTIGO`].
+pub const MOTOR: &str = "AconteseLegacy.exe";
+pub const MOTOR_ANTIGO: &str = "larp.exe";
+
+/// O motor de uma pasta: o de nome antigo só se for o único.
+fn motor_em(pasta: &Path) -> PathBuf {
+    let (novo, antigo) = (pasta.join(MOTOR), pasta.join(MOTOR_ANTIGO));
+    if !novo.is_file() && antigo.is_file() { antigo } else { novo }
+}
+
+/// O nome é o do motor, o novo ou o antigo.
+pub fn eh_o_motor(nome: &str) -> bool {
+    [MOTOR, MOTOR_ANTIGO].iter().any(|m| nome.eq_ignore_ascii_case(m))
+}
+
 pub const NOME_EXE: &str = concat!(env!("CARGO_BIN_NAME"), ".exe");
 /// Um arquivo por sistema: quem tem Windows e Linux no mesmo PC pode usar a mesma pasta do jogo nos dois.
-const NOME_TOML: &str = if cfg!(windows) { "AconteseAMDLegacy.toml" } else { "AconteseAMDLegacy-linux.toml" };
+const NOME_TOML: &str = if cfg!(windows) { concat!(curto!(), ".toml") } else { concat!(curto!(), "-linux.toml") };
 const TOML_LEGADO: &str = "AconteseNvidia.toml";
 
 /// Subpasta, ao lado do executável, com o motor, a calibração e os dados do lançador.
-pub const PASTA_BASE: &str = "AconteseAMDLegacy";
+pub const PASTA_BASE: &str = curto!();
 
 /// A pasta de trabalho do lançador: a subpasta `AconteseAMDLegacy` ao lado do executável ou, sem ela, a própria
 /// pasta do executável (pacotes até a 0.2.0). Com a subpasta, extrair o ZIP na pasta do jogo não mistura saves,
@@ -356,18 +380,18 @@ impl Launcher {
     }
 
     pub fn engine_nvidia_padrao() -> PathBuf {
-        base_dir().join("engine").join("larp.exe")
+        motor_em(&base_dir().join("engine"))
     }
 
     pub fn engine_amd_padrao() -> PathBuf {
-        base_dir().join("engine").join("amd").join("larp.exe")
+        motor_em(&base_dir().join("engine").join("amd"))
     }
 
     pub fn engine_path(&self) -> PathBuf {
         resolve_path(&base_dir(), &self.engine, Self::engine_nvidia_padrao())
     }
 
-    /// Escolhe `engine\amd\larp.exe` ou `engine\larp.exe` automaticamente pela GPU
+    /// Escolhe o motor de `engine\amd` ou o de `engine` automaticamente pela GPU
     /// (ou conforme `engine_channel`), preservando um executável customizado pelo usuário.
     pub fn engine_path_for(&self, vendor: crate::hardware::GpuVendor) -> PathBuf {
         selecionar_motor(
@@ -427,7 +451,7 @@ impl Launcher {
 
     pub fn to_toml(&self) -> String {
         let mut out = String::with_capacity(2048);
-        out.push_str("# Acontese AMD Legacy - configuracao portatil\r\n");
+        out.push_str(concat!("# ", nome!(), " - configuracao portatil\r\n"));
         let push_str = |o: &mut String, k: &str, v: &str| {
             let esc = v.replace('\\', "\\\\").replace('"', "\\\"");
             o.push_str(&format!("{k} = \"{esc}\"\r\n"));
@@ -462,6 +486,8 @@ impl Launcher {
         push_bool(&mut out, "correcoes", self.correcoes);
         push_bool(&mut out, "segunda_sombra", self.sombra_extra);
         push_bool(&mut out, "mod_menu", self.mod_menu);
+        push_bool(&mut out, "carros", self.carros);
+        push_str(&mut out, "mods_ligados", &self.mods_ligados);
         push_bool(&mut out, "radv", self.radv);
         push_str(&mut out, "driver_ajustado", &self.driver_ajustado);
         push_bool(&mut out, "fila_paralela", self.fila_paralela);
@@ -475,6 +501,7 @@ impl Launcher {
         push_str(&mut out, "frame_rate", &self.frame_rate);
         push_str(&mut out, "sync_interval", &self.sync_interval);
         push_str(&mut out, "upscaler", &self.upscaler);
+        push_str(&mut out, "fsr4", &self.fsr4);
         push_str(&mut out, "upscaler_mode", &self.upscaler_mode);
         push_str(&mut out, "scaling_mode", &self.scaling_mode);
         push_str(&mut out, "upscaler_sharpening", &self.upscaler_sharpening);
@@ -548,8 +575,10 @@ impl Launcher {
         if let Some(v) = get_s("game_dir") { self.game_dir = v; }
         if let Some(v) = get_s("engine") {
             let trimmed = v.trim();
-            if trimmed.to_ascii_lowercase().ends_with("victory.exe") {
-                self.engine = r"engine\larp.exe".to_owned();
+            // Os nomes que o motor já teve, na pasta de sempre: vale o que veio no pacote.
+            let nome = trimmed.to_ascii_lowercase().replace('/', "\\");
+            if [r"engine\victory.exe", r"engine\larp.exe", r"engine\amd\larp.exe"].iter().any(|a| nome.ends_with(a)) {
+                self.engine = Path::new("engine").join(MOTOR).to_string_lossy().into_owned();
             } else {
                 self.engine = v;
             }
@@ -575,6 +604,8 @@ impl Launcher {
         if let Some(v) = get_b("correcoes") { self.correcoes = v; }
         if let Some(v) = get_b("segunda_sombra") { self.sombra_extra = v; }
         if let Some(v) = get_b("mod_menu") { self.mod_menu = v; }
+        if let Some(v) = get_b("carros") { self.carros = v; }
+        if let Some(v) = get_s("mods_ligados") { self.mods_ligados = v; }
         if let Some(v) = get_b("radv") { self.radv = v; }
         if let Some(v) = get_s("driver_ajustado") { self.driver_ajustado = v; }
         if let Some(v) = get_b("fila_paralela") { self.fila_paralela = v; }
@@ -590,6 +621,7 @@ impl Launcher {
         if let Some(v) = get_s("frame_rate") { self.frame_rate = v; }
         if let Some(v) = get_s("sync_interval") { self.sync_interval = v; }
         if let Some(v) = get_s("upscaler") { self.upscaler = v; }
+        if let Some(v) = get_s("fsr4") { self.fsr4 = v; }
         if let Some(v) = get_s("upscaler_mode") { self.upscaler_mode = v; }
         if let Some(v) = get_s("scaling_mode") { self.scaling_mode = v; }
         if let Some(v) = get_s("upscaler_sharpening") { self.upscaler_sharpening = v; }
@@ -821,7 +853,7 @@ mod tests {
         let mut restored = Launcher::default();
         restored.apply_toml(&serialized);
         // Os caminhos da pasta de trabalho voltam relativos e apontam para o mesmo lugar.
-        assert_eq!(Path::new(&restored.engine), Path::new("engine").join("larp.exe"));
+        assert_eq!(Path::new(&restored.engine), Path::new("engine").join(MOTOR));
         assert_eq!((restored.data_dir.as_str(), restored.cache_dir.as_str(), restored.logs_dir.as_str()), ("data", "cache", "logs"));
         assert_eq!(restored.engine_path(), cfg.engine_path());
         assert_eq!(restored.data_path(), cfg.data_path());
@@ -961,10 +993,27 @@ cache_dir = 'E:\\victory-data\\cache-v036'\r\n";
         let mut cfg = Launcher::default();
         cfg.apply_toml(legacy);
         assert_eq!(cfg.game_dir, ".");
-        assert_eq!(cfg.engine, r"engine\larp.exe");
-        assert!(cfg.engine_path().ends_with(r"engine\larp.exe"));
+        assert!(cfg.engine_path().ends_with(Path::new("engine").join(MOTOR)));
+        for antigo in [r"engine\larp.exe", "engine/larp.exe", r"D:\Acontese\engine\amd\larp.exe"] {
+            cfg.apply_toml(&format!("engine = '{antigo}'"));
+            assert!(cfg.engine_path().ends_with(Path::new("engine").join(MOTOR)), "{antigo}");
+        }
+        cfg.apply_toml(r"engine = 'D:\meus\larp.exe'");
+        assert_eq!(cfg.engine, r"D:\meus\larp.exe");
         assert_eq!(cfg.data_dir, r"E:\AconteseNvidia\data");
         assert_eq!(cfg.cache_dir, r"E:\victory-data\cache-v036");
+    }
+
+    #[test]
+    fn o_motor_de_nome_antigo_so_vale_sozinho() {
+        let p = std::env::temp_dir().join(format!("acontese-nome-{}", std::process::id()));
+        std::fs::create_dir_all(&p).unwrap();
+        assert_eq!(motor_em(&p), p.join(MOTOR));
+        std::fs::write(p.join(MOTOR_ANTIGO), b"x").unwrap();
+        assert_eq!(motor_em(&p), p.join(MOTOR_ANTIGO));
+        std::fs::write(p.join(MOTOR), b"x").unwrap();
+        assert_eq!(motor_em(&p), p.join(MOTOR));
+        std::fs::remove_dir_all(p).unwrap();
     }
 
     #[test]
@@ -972,9 +1021,9 @@ cache_dir = 'E:\\victory-data\\cache-v036'\r\n";
         use crate::hardware::GpuVendor;
         let base = std::env::temp_dir().join(format!("acontese-motor-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let nv = base.join("engine").join("larp.exe");
-        let amd = base.join("engine").join("amd").join("larp.exe");
-        let custom = base.join("outro").join("larp-custom.exe");
+        let nv = base.join("engine").join(MOTOR);
+        let amd = base.join("engine").join("amd").join(MOTOR);
+        let custom = base.join("outro").join("custom.exe");
         std::fs::create_dir_all(amd.parent().unwrap()).unwrap();
         std::fs::create_dir_all(custom.parent().unwrap()).unwrap();
 
@@ -985,13 +1034,13 @@ cache_dir = 'E:\\victory-data\\cache-v036'\r\n";
 
         // Ambos presentes -> auto escolhe por GPU; canal forçado sobrescreve.
         std::fs::write(&nv, b"nv").unwrap();
-        assert_eq!(selecionar_motor("engine\\larp.exe", "auto", GpuVendor::Amd, &nv, &amd, &nv), amd);
-        assert_eq!(selecionar_motor("engine\\larp.exe", "auto", GpuVendor::Nvidia, &nv, &amd, &nv), nv);
-        assert_eq!(selecionar_motor("engine\\larp.exe", "amd", GpuVendor::Nvidia, &nv, &amd, &nv), amd);
-        assert_eq!(selecionar_motor("engine\\larp.exe", "nvidia", GpuVendor::Amd, &nv, &amd, &nv), nv);
+        assert_eq!(selecionar_motor("engine\\AconteseLegacy.exe", "auto", GpuVendor::Amd, &nv, &amd, &nv), amd);
+        assert_eq!(selecionar_motor("engine\\AconteseLegacy.exe", "auto", GpuVendor::Nvidia, &nv, &amd, &nv), nv);
+        assert_eq!(selecionar_motor("engine\\AconteseLegacy.exe", "amd", GpuVendor::Nvidia, &nv, &amd, &nv), amd);
+        assert_eq!(selecionar_motor("engine\\AconteseLegacy.exe", "nvidia", GpuVendor::Amd, &nv, &amd, &nv), nv);
 
         // Caminho customizado fora de engine\{amd\} tem prioridade.
-        assert_eq!(selecionar_motor(r"outro\larp-custom.exe", "amd", GpuVendor::Amd, &nv, &amd, &custom), custom);
+        assert_eq!(selecionar_motor(r"outro\custom.exe", "amd", GpuVendor::Amd, &nv, &amd, &custom), custom);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

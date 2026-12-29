@@ -70,6 +70,19 @@ pub fn pasta() -> PathBuf {
         .join("AconteseAMDLegacy")
 }
 
+/// O que é só desta edição do launcher, dentro de [`pasta`].
+pub fn pasta_da_edicao() -> PathBuf {
+    if crate::edicao::SUBPASTA.is_empty() { pasta() } else { pasta().join(crate::edicao::SUBPASTA) }
+}
+
+/// Outra edição está instalada e usa o mesmo Proton.
+fn outra_edicao() -> bool {
+    crate::edicao::OUTRAS.iter().any(|e| {
+        let onde = fs::read_to_string(pasta().join(e).join(ONDE)).unwrap_or_default();
+        !onde.trim().is_empty() && Path::new(onde.trim_end_matches('\n')).is_dir()
+    })
+}
+
 fn umu_run() -> PathBuf {
     pasta().join("umu/zipapp/umu-run")
 }
@@ -145,7 +158,7 @@ fn gravavel(pasta: &Path) -> bool {
 }
 
 /// Onde ficam toml, data, cache e logs: a pasta do pacote, como no Windows, se ela estiver num disco de Linux e der para
-/// gravar; senão, [`pasta`].
+/// gravar; senão, [`pasta_da_edicao`].
 pub fn pasta_dados(pacote: &Path) -> PathBuf {
     // Guarda a resposta de cada pasta: o instalador muda a do lançador no meio do caminho.
     static DADOS: std::sync::Mutex<Vec<(PathBuf, PathBuf)>> = std::sync::Mutex::new(Vec::new());
@@ -157,7 +170,7 @@ pub fn pasta_dados(pacote: &Path) -> PathBuf {
     let onde = if em_disco_de_linux(pacote) && gravavel(existente) {
         pacote.to_path_buf()
     } else {
-        let fora = pasta();
+        let fora = pasta_da_edicao();
         let _ = fs::create_dir_all(&fora);
         fora
     };
@@ -175,13 +188,20 @@ pub fn livre(caminho: &Path) -> Option<u64> {
 
 /// Apaga o que [`instalar`] baixou e criou. Saves e configurações, que podem estar na mesma pasta, ficam.
 pub fn remover() {
-    let casa = pasta();
-    for d in ["proton", "proton.parcial", "umu", "prefixo", "dll", "mesa", "motor", "baixados", "cache", "logs"] {
-        let _ = fs::remove_dir_all(casa.join(d));
+    let (casa, nossa) = (pasta(), pasta_da_edicao());
+    for d in ["cache", "logs", "mod-menu"] {
+        let _ = fs::remove_dir_all(nossa.join(d));
     }
-    for f in ["instalar.lock", "preparar.log", "pacotes.log", ONDE] {
-        let _ = fs::remove_file(casa.join(f));
+    let _ = fs::remove_file(nossa.join(ONDE));
+    if !outra_edicao() {
+        for d in ["proton", "proton.parcial", "umu", "prefixo", "dll", "mesa", "motor", "baixados"] {
+            let _ = fs::remove_dir_all(casa.join(d));
+        }
+        for f in ["instalar.lock", "preparar.log", "pacotes.log"] {
+            let _ = fs::remove_file(casa.join(f));
+        }
     }
+    let _ = fs::remove_dir(nossa);
     let _ = fs::remove_dir(casa);
 }
 

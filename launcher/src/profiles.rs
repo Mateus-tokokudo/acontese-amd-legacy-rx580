@@ -9,7 +9,7 @@ use crate::config::Launcher;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Perfil {
-    /// 976x544 e só a correção da água: o mais rápido.
+    /// "Seco": 976x544 e só a correção da água.
     Desempenho,
     /// 1120x624 com todas as correções: o modo dos testes e o padrão.
     Balanceado,
@@ -52,7 +52,7 @@ impl Perfil {
 
     pub fn titulo(self) -> &'static str {
         match self {
-            Perfil::Desempenho => "Desempenho",
+            Perfil::Desempenho => "Seco",
             Perfil::Balanceado => "Balanceado",
             Perfil::Qualidade => "Qualidade",
             Perfil::Ultra => "Ultra qualidade",
@@ -62,7 +62,7 @@ impl Perfil {
 
     pub fn descricao(self) -> &'static str {
         match self {
-            Perfil::Desempenho => "O mais rápido: imagem interna de 976x544, com a correção da água e as sombras completas. As outras correções de imagem ficam desligadas.",
+            Perfil::Desempenho => "Corta quase tudo: imagem interna de 976x544, com a correção da água e as sombras completas. As outras correções de imagem ficam desligadas.",
             Perfil::Balanceado => "O modo dos nossos testes na RX 580: todas as correções de imagem, com imagem interna de 1120x624.",
             Perfil::Qualidade => "Tudo do Balanceado com a imagem mais nítida: imagem interna de 1280x720. Perde alguns FPS.",
             Perfil::Ultra => "Não recomendado para jogar: imagem interna de 1488x832, bem mais pesada. Existe só para desenvolvimento.",
@@ -85,6 +85,11 @@ impl Perfil {
     }
 }
 
+/// O upscaling e a geração de quadros são escolhas à parte, ao lado do modo: trocar de modo não mexe nelas, e elas não
+/// viram "Personalizado". O que não serve para a RX 580 (DLSS, sem upscaling) volta ao padrão.
+const UPSCALERS: [&str; 3] = ["dittosr", "fsr", "xess"];
+const GERADORES: [&str; 4] = ["mvfg", "fsr", "xess", "ditto"];
+
 pub fn aplicar(cfg: &mut Launcher, perfil: Perfil) {
     if perfil == Perfil::Custom {
         return;
@@ -96,12 +101,17 @@ pub fn aplicar(cfg: &mut Launcher, perfil: Perfil) {
     cfg.resolution = "1920x1080".to_owned();
     cfg.stream_budget = "3000".to_owned();
     cfg.frame_rate = "30".to_owned();
-    cfg.upscaler = "dittosr".to_owned();
+    if !UPSCALERS.contains(&cfg.upscaler.as_str()) {
+        cfg.upscaler = "dittosr".to_owned();
+    }
     cfg.upscaler_mode = perfil.upscaling().to_owned();
     cfg.upscaler_sharpening = "off".to_owned();
     cfg.texture_detail = "2 levels down".to_owned();
-    cfg.frame_generation = "off".to_owned();
-    cfg.frame_generator = "mvfg".to_owned();
+    cfg.taa = "default".to_owned();
+    if !GERADORES.contains(&cfg.frame_generator.as_str()) {
+        cfg.frame_generation = "off".to_owned();
+        cfg.frame_generator = "mvfg".to_owned();
+    }
     cfg.fg_backend = "streamline".to_owned();
     cfg.fg_hudless = true;
     cfg.motion_blur = "off".to_owned();
@@ -111,8 +121,8 @@ pub fn aplicar(cfg: &mut Launcher, perfil: Perfil) {
     cfg.preload_threads = "8".to_owned();
     cfg.nvapi_cvv = false;
     cfg.game_extras.clear();
-    for (k, v) in OPCOES_DO_JOGO {
-        cfg.game_extras.insert((*k).to_owned(), (*v).to_owned());
+    for (k, v) in opcoes_do_jogo() {
+        cfg.game_extras.insert(k.to_owned(), v.to_owned());
     }
 }
 
@@ -124,7 +134,7 @@ pub fn conferir(cfg: &mut Launcher) {
         jogo.retain(|_, v| v != "default");
         let textos = [
             &c.console, &c.resolution, &c.stream_budget, &c.frame_rate, &c.upscaler, &c.upscaler_mode, &c.upscaler_sharpening,
-            &c.texture_detail, &c.frame_generation, &c.motion_blur,
+            &c.texture_detail, &c.taa, &c.frame_generator, &c.motion_blur,
         ];
         (textos.map(String::clone), jogo, c.correcoes)
     };
@@ -137,67 +147,10 @@ pub fn conferir(cfg: &mut Launcher) {
     cfg.perfil = modo.unwrap_or(Perfil::Custom).id().to_owned();
 }
 
-/// As 58 opções do jogo, iguais nos 4 modos: as que rodaram nos testes na RX 580 2048SP de 8 GB.
-const OPCOES_DO_JOGO: &[(&str, &str)] = &[
-    ("directional_shadow_quality", "low"),
-    ("global_illumination_quality", "low"),
-    ("graphics_quality_preset", "0"),
-    ("lighting_quality", "medium"),
-    ("local_shadow_quality", "low"),
-    ("mirror_quality", "medium"),
-    ("particle_quality", "medium"),
-    ("reflection_quality", "low"),
-    ("subsurface_scatter_quality", "low"),
-    ("tessellation", "low"),
-    ("texture_quality", "medium"),
-    ("volumetrics_quality", "low"),
-    ("water_quality", "medium"),
-    ("alpha_transmission", "low"),
-    ("bvh_quality", "low"),
-    ("decal_quality", "medium"),
-    ("decoration_texture_shift", "0"),
-    ("deepsurface_quality", "medium"),
-    ("directional_screen_space_shadow_quality", "0"),
-    ("fur_display_quality", "low"),
-    ("grass_lod", "0.5"),
-    ("hair_gpu_memory_budget", "low"),
-    ("hair_simulation_quality", "low"),
-    ("object_detail_distance", "0.5"),
-    ("small_cull_threshold", "1"),
-    ("texture_streaming_quality", "low"),
-    ("people_texture_limit", "high"),
-    ("people_props_texture_limit", "high"),
-    ("pom_quality", "medium"),
-    ("rt_directional_shadows", "low"),
-    ("rt_local_shadows", "low"),
-    ("rt_lod_light_shadows", "off"),
-    ("rt_dynamic_shadows", "off"),
-    ("shadow_alpha_shadow_quality", "low"),
-    ("shadow_alpha_tinted_shadows", "off"),
-    ("shadow_grass_shadows", "low"),
-    ("shadow_long_shadows", "off"),
-    ("shadow_particle_shadows", "off"),
-    ("shadow_soft_shadows", "low"),
-    ("ssro_sample_count", "1"),
-    ("tree_quality", "low"),
-    ("tree_tessellation_enabled", "off"),
-    ("imposter_quality", "low"),
-    ("vehicle_texture_limit", "medium"),
-    ("vehicle_hd_count", "0"),
-    ("volumetrics_lighting_quality", "low"),
-    ("volumetrics_raymarch_resolution_unclamped", "off"),
-    ("water_lighting_quality", "low"),
-    ("water_reflection_res_x", "512"),
-    ("water_reflection_res_y", "256"),
-    ("water_reflection_ssr", "off"),
-    ("water_simulation_quality", "medium"),
-    ("water_surface_wave_sim_quality", "medium"),
-    ("water_tessellation_quality", "low"),
-    ("weapon_texture_limit", "medium"),
-    ("map_msaa", "off"),
-    ("timecycle_quality", "low"),
-    ("texture_distance_far_3", "default"),
-];
+/// As 58 opções do jogo, iguais nos 4 modos. O menu F10 lê o mesmo arquivo, para um modo escolhido lá ser o mesmo daqui.
+fn opcoes_do_jogo() -> impl Iterator<Item = (&'static str, &'static str)> {
+    include_str!("../modos.ini").lines().filter(|l| !l.starts_with(';')).filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim(), v.trim()))
+}
 
 #[cfg(test)]
 mod tests {
@@ -245,6 +198,25 @@ mod tests {
         cfg.resolution = "1280x720".to_owned();
         conferir(&mut cfg);
         assert_eq!(cfg.perfil, "custom");
+    }
+
+    #[test]
+    fn upscaling_e_geracao_de_quadros_ficam_ao_trocar_de_modo() {
+        let mut cfg = Launcher::default();
+        aplicar(&mut cfg, Perfil::Balanceado);
+        (cfg.upscaler, cfg.fsr4) = ("fsr".to_owned(), "lite".to_owned());
+        (cfg.frame_generation, cfg.frame_generator) = ("2x".to_owned(), "fsr".to_owned());
+        conferir(&mut cfg);
+        assert_eq!(cfg.perfil, "balanceado");
+        aplicar(&mut cfg, Perfil::Desempenho);
+        assert_eq!((cfg.upscaler.as_str(), cfg.fsr4.as_str(), cfg.upscaler_mode.as_str()), ("fsr", "lite", "performance"));
+        assert_eq!((cfg.frame_generation.as_str(), cfg.frame_generator.as_str()), ("2x", "fsr"));
+        cfg.upscaler = "off".to_owned();
+        conferir(&mut cfg);
+        assert_eq!(cfg.perfil, "custom");
+        (cfg.upscaler, cfg.frame_generator) = ("dlss".to_owned(), "dlss".to_owned());
+        aplicar(&mut cfg, Perfil::Qualidade);
+        assert_eq!((cfg.upscaler.as_str(), cfg.frame_generation.as_str()), ("dittosr", "off"));
     }
 
     #[test]

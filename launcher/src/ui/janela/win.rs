@@ -38,7 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_SYSCOMMAND,
     WM_TIMER, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
-use windows::core::{HSTRING, w};
+use windows::core::HSTRING;
 
 use super::gfx::Tela;
 use super::{Acao, App, Launcher, Pedido, TOPO, Tecla};
@@ -102,7 +102,8 @@ unsafe fn criar_janela() -> windows::core::Result<HWND> {
     // SAFETY: classe e janela nossas.
     unsafe {
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
-        let classe = w!("AconteseAMDLegacy.Janela");
+        let nome_da_classe = HSTRING::from(concat!(curto!(), ".Janela"));
+        let classe = windows::core::PCWSTR(nome_da_classe.as_ptr());
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
@@ -118,7 +119,7 @@ unsafe fn criar_janela() -> windows::core::Result<HWND> {
         CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             classe,
-            w!("Acontese AMD Legacy"),
+            &HSTRING::from(crate::edicao::NOME),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -299,7 +300,7 @@ unsafe extern "system" fn janela(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                     let r = MessageBoxW(
                         Some(hwnd),
                         &pergunta,
-                        w!("Acontese AMD Legacy"),
+                        &HSTRING::from(crate::edicao::NOME),
                         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
                     );
                     if r != IDYES {

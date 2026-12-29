@@ -205,22 +205,20 @@ pub fn env_vars_para_execucao(
     vars.extend(env_correcoes(cfg));
     vars.extend(env_do_driver(cfg, engine_dir, cache_dir));
     let menu = cfg.mod_menu;
+    let versao = env!("CARGO_PKG_VERSION");
     vars.extend([
-        ("LARP_NO_MODS".to_owned(), if menu { "0" } else { "1" }.to_owned()),
+        ("ACONTESE_VERSAO".to_owned(), versao.to_owned()),
+        // O nome que o motor põe na janela do jogo.
+        ("LARP_CAPTION_NAME".to_owned(), format!("| {} {versao}", crate::edicao::NOME)),
         ("LARP_TRAINER".to_owned(), if menu { "1" } else { "0" }.to_owned()),
         ("DARNER_TRAINER".to_owned(), "0".to_owned()),
         // A pasta do motor é só de leitura no Linux: o mod não consegue gravar o registro ao lado da DLL.
         ("INDIANO_LOG".to_owned(), motor::caminho(&logs_dir.join("indiano_mod.log"))),
+        // Pela mesma razão, os favoritos e os visuais salvos do menu ficam fora da pasta do motor.
+        ("INDIANO_DADOS".to_owned(), motor::caminho(&crate::config::dados_dir().join("mod-menu"))),
     ]);
+    vars.extend(crate::mods::ambiente(cfg));
     vars
-}
-
-/// Se a pasta `mods` ao lado do motor tem algum mod (DLL ou ASI), que o motor carrega com a opção "Mod menu" ligada.
-pub fn tem_mods(motor: &str) -> bool {
-    let Some(pasta) = Path::new(motor).parent().map(|p| p.join("mods")) else { return false };
-    std::fs::read_dir(pasta).is_ok_and(|l| {
-        l.flatten().any(|f| f.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("dll") || e.eq_ignore_ascii_case("asi")))
-    })
 }
 
 /// O que muda com o driver RADV: no Linux é o ajustado do pacote ou o do sistema; no Windows, o do pacote, se a pessoa ligou.
@@ -351,7 +349,7 @@ fn env_correcoes(cfg: &Launcher) -> Vec<(String, String)> {
         v.extend([
             // 24 (a área 2 do sol) em quadros alternados, e em todos quando o olho anda (o motor confere). A 21 (as sombras
             // das lâmpadas) tem de ir em todo quadro: alternada, as sombras da noite piscavam e corriam atrás dos carros.
-            ("LARP_PHASE_RATE", "24:2;25:0;26:0;44:0;40:0".to_owned()),
+            ("LARP_PHASE_RATE", "24:2;25:0;26:0;44:0".to_owned()),
             ("LARP_VISUAL_SETTINGS", arquivo("visual_sombra.txt")),
             ("LARP_TIMECYCLE_OVERRIDES", arquivo("tc_sombra.txt")),
         ]);
@@ -382,7 +380,7 @@ pub fn env_rx580(arquivo: &Path, logs_dir: &Path) -> Vec<(String, String)> {
         let valido = CAMADAS_DESLIGAVEIS.contains(&k)
             || ["LARP_", "VKD3D_", "DXVK_"].iter().any(|p| k.starts_with(p))
                 && k.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
-        if !valido || matches!(k, "LARP_NO_MODS" | "LARP_TRAINER") {
+        if !valido || matches!(k, "LARP_NO_MODS" | "LARP_MODS_DIR" | "LARP_MODS_ONLY" | "LARP_TRAINER") {
             continue;
         }
         let v = v.trim().replace("{logs}", &logs).replace("{launcher}", &base);
@@ -476,6 +474,16 @@ pub fn cabecalho_do_registro(driver: &str) -> String {
     format!("Acontese AMD Legacy {}, driver: {driver}", env!("CARGO_PKG_VERSION"))
 }
 
+/// O registro da partida anterior fica ao lado do novo: quem caiu e abriu de novo ainda pode mandar o da queda.
+fn guardar_partida_anterior(logs: &Path) {
+    for nome in ["play", "vkd3d"] {
+        let atual = logs.join(format!("{nome}.log"));
+        let anterior = logs.join(format!("{nome}.anterior.log"));
+        let _ = std::fs::remove_file(&anterior);
+        let _ = std::fs::rename(&atual, &anterior);
+    }
+}
+
 /// `simular`: confere tudo e devolve o comando e o ambiente, sem gravar os .ini nem abrir o jogo.
 pub fn play_ou_simular(cfg: &Launcher, hw: &crate::hardware::HardwareInfo, simular: bool) -> Result<String, String> {
     let vendor = hw.vendor;
@@ -489,7 +497,7 @@ pub fn play_ou_simular(cfg: &Launcher, hw: &crate::hardware::HardwareInfo, simul
     let engine = cfg.engine_path_for(vendor);
     if !engine.is_file() {
         return Err(format!(
-            "Não achei o motor LarpCity em {}. Baixe ou aponte o larp.exe nas configurações.",
+            "Não achei o motor do jogo em {}. Rode o instalador de novo ou aponte o arquivo nas configurações.",
             engine.display()
         ));
     }
@@ -554,6 +562,7 @@ pub fn play_ou_simular(cfg: &Launcher, hw: &crate::hardware::HardwareInfo, simul
     }
 
     preparar_driver(cfg, &engine_dir)?;
+    crate::carros::escolher_menu(&crate::mods::pasta(), cfg.mod_menu);
     larp_cfg::sincronizar_para_larp(cfg)?;
     setup::completar_lista_de_pipelines(&cache_dir);
 
@@ -565,6 +574,7 @@ pub fn play_ou_simular(cfg: &Launcher, hw: &crate::hardware::HardwareInfo, simul
         let _ = std::fs::remove_file(logs_dir.join("telemetry.jsonl"));
     }
 
+    guardar_partida_anterior(&logs_dir);
     let log_path = logs_dir.join("play.log");
     let mut log_file = File::create(&log_path)
         .map_err(|e| format!("não deu para abrir {}: {e}", log_path.display()))?;
@@ -626,12 +636,29 @@ pub fn play_ou_simular(cfg: &Launcher, hw: &crate::hardware::HardwareInfo, simul
         return Ok(format!("Jogo iniciado com o driver do sistema: {m}. Log em {}", log_path.display()));
     }
     let motor_tag = if cfg.usando_motor_amd(vendor) { "AMD WIP" } else { "NVIDIA" };
-    Ok(format!("Jogo iniciado via LarpCity {motor_tag} ({}). Log em {}", cfg.console, log_path.display()))
+    Ok(format!("Jogo iniciado: motor {motor_tag} ({}). Log em {}", cfg.console, log_path.display()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_partida_nova_guarda_o_registro_da_anterior() {
+        let p = std::env::temp_dir().join(format!("acontese-anterior-{}", std::process::id()));
+        std::fs::create_dir_all(&p).unwrap();
+        guardar_partida_anterior(&p);
+        std::fs::write(p.join("play.log"), "um").unwrap();
+        std::fs::write(p.join("vkd3d.log"), "erro").unwrap();
+        guardar_partida_anterior(&p);
+        assert_eq!(std::fs::read_to_string(p.join("vkd3d.anterior.log")).unwrap(), "erro");
+        std::fs::write(p.join("play.log"), "dois").unwrap();
+        guardar_partida_anterior(&p);
+        assert_eq!(std::fs::read_to_string(p.join("play.anterior.log")).unwrap(), "dois");
+        // O vkd3d não gravou nada na segunda: o aviso da primeira não pode parecer dela.
+        assert!(!p.join("vkd3d.anterior.log").exists());
+        std::fs::remove_dir_all(&p).unwrap();
+    }
 
     /// Enquanto o processo que abrimos vive, não se abre outro; quando ele sai, a trava cai sozinha.
     #[cfg(not(windows))]

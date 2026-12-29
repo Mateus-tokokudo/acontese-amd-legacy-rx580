@@ -276,7 +276,7 @@ fn pronto(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, i: &Inst, alvos: &mut
     y += 6.0;
     botao(gfx, est, alvos, Ret::new(x, y, 210.0, 40.0), ic::SALVAR, "Importar saves…", EstiloBotao::Secundario, Acao::ImportarSaves, est.ocupado());
     let h = gfx.paragrafo(
-        "Já jogava em outra instalação do Acontese ou do VIctory? Traga os seus saves para cá. Dá para fazer depois, na página Saves.",
+        "Já jogava em outra instalação? Traga os seus saves para cá. Dá para fazer depois, na página Saves.",
         Estilo::Pequeno,
         Ret::new(x + 226.0, y + 3.0, w - 230.0, 60.0),
         theme::TEXTO_DIM,

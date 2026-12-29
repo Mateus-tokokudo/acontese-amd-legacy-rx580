@@ -23,8 +23,9 @@ mod instalar;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
+use crate::carros::{self, Carro, Situacao};
 use crate::config::{self, Launcher};
 use crate::hardware::{GpuVendor, HardwareInfo, ShaderHeapStatus};
 use crate::profiles::Perfil;
@@ -32,7 +33,7 @@ use crate::saves::{FonteSaves, Origem, Partida};
 use crate::setup::CacheStatus;
 use crate::telemetry::LiveTelemetry;
 use crate::sistema::{self, abrir_externo};
-use crate::{atualizar, dialog, icone, larp_cfg, launch, nvidia, profiles, saves, setup};
+use crate::{atualizar, dialog, icone, larp_cfg, launch, mods, nvidia, profiles, saves, setup};
 use gfx::{Alinha, Cor, Enquadra, Estilo, Gfx, Ret};
 use theme::{EstiloBotao, ic};
 
@@ -45,6 +46,7 @@ pub enum Pagina {
     Graficos,
     Controles,
     Saves,
+    Mods,
     Telemetria,
     /// No Windows, os ajustes opcionais; no Linux, o Proton.
     Correcoes,
@@ -53,11 +55,12 @@ pub enum Pagina {
 
 impl Pagina {
     /// A navegação da barra lateral, nesta ordem (LB/RB e PgUp/PgDn também seguem ela).
-    const ALL: [(Pagina, &str, &str); 7] = [
+    const ALL: [(Pagina, &str, &str); 8] = [
         (Pagina::Inicio, "Início", ic::CASA),
         (Pagina::Graficos, "Gráficos", ic::MONITOR),
         (Pagina::Controles, "Controles", ic::CONTROLE),
         (Pagina::Saves, "Saves", ic::SALVAR),
+        (Pagina::Mods, "Mods", ic::PACOTE),
         (Pagina::Telemetria, "Desempenho", ic::PULSO),
         (Pagina::Correcoes, if cfg!(windows) { "Correções" } else { "Compatibilidade" }, ic::ESCUDO),
         (Pagina::Sistema, "Configurações", ic::ENGRENAGEM),
@@ -123,6 +126,15 @@ pub enum Acao {
     ImportarSaves,
     ImportarZip,
     ProcurarSaves,
+    /// Os três levam o `id` do carro.
+    BaixarCarro(String),
+    EscolherCarro(String),
+    RemoverCarro(String),
+    /// Para de esperar o arquivo chegar.
+    CancelarCarro,
+    /// Liga ou desliga um arquivo da pasta de mods, pelo nome.
+    AlternarMod(String),
+    RecarregarMods,
     /// Uma instalação achada pela busca ou um backup.
     ImportarDe(PathBuf),
     /// Um dos `saves::PRONTOS`.
@@ -142,7 +154,6 @@ pub enum Acao {
     AbrirPlayLog,
     ProcurarAtualizacao,
     InstalarAtualizacao,
-    InstalarDeArquivo,
     CriarAtalhos,
     CriarExeDireto,
     AbrirGuia,
@@ -176,6 +187,8 @@ pub struct Foto {
     pub motor_ok: bool,
     pub motor_amd: bool,
     pub motor_atual: String,
+    /// As bibliotecas do XeSS (à parte, da Intel) estão ao lado do motor.
+    pub xess: bool,
     pub dlss_msg: Result<String, String>,
     pub agility_msg: Result<(), String>,
     pub cache: CacheStatus,
@@ -184,6 +197,11 @@ pub struct Foto {
     pub partidas: Vec<Partida>,
     /// Onde está cada backup, de quando é e a partida mais nova dele.
     pub backups: Vec<(PathBuf, u64, Option<Partida>)>,
+    /// Na ordem de `carros::lista()`.
+    pub carros: Vec<Situacao>,
+    pub tem_carloader: bool,
+    /// Os mods que a pessoa pôs na pasta.
+    pub mods: Vec<String>,
     pub rodando: bool,
     /// As imagens de fundo, na ordem do rodízio (a imagem escolhida pelo usuário ou a pasta de fundos).
     pub fundos: Vec<String>,
@@ -216,12 +234,16 @@ impl Default for Foto {
             motor_ok: false,
             motor_amd: false,
             motor_atual: String::new(),
+            xess: false,
             dlss_msg: Err("verificando…".to_owned()),
             agility_msg: Err("verificando…".to_owned()),
             cache: CacheStatus::default(),
             saves_legados: Vec::new(),
             partidas: Vec::new(),
             backups: Vec::new(),
+            carros: Vec::new(),
+            tem_carloader: false,
+            mods: Vec::new(),
             rodando: false,
             fundos: Vec::new(),
             procurando_upd: false,
@@ -256,6 +278,8 @@ struct Comum {
     /// Sobe a cada `foto` nova: a tela só copia a foto quando ela muda.
     versao_foto: AtomicU64,
     cancelar: AtomicBool,
+    /// O carro cujo download na página do autor está sendo esperado, e desde quando.
+    esperando: Mutex<Option<(String, SystemTime)>>,
     exame: Mutex<Option<telas::Exame>>,
     /// O RADV acabou de passar no teste: a tela grava a escolha.
     radv_aprovado: AtomicBool,
@@ -327,6 +351,11 @@ pub struct Estado {
 impl Estado {
     pub fn ocupado(&self) -> bool {
         self.tarefa.is_some()
+    }
+
+    /// O `id` do carro cujo download está sendo esperado.
+    pub fn carro_esperado(&self) -> Option<String> {
+        trava(&self.s.esperando).as_ref().map(|e| e.0.clone())
     }
 
     pub fn hover_em(&self, r: &Ret) -> bool {
@@ -410,9 +439,10 @@ enum Modal {
     Pasta(Campo),
     Capa,
     PluginNeural,
-    PacoteZip,
     ExeDireto,
     Destino,
+    /// O pacote de um carro que a pessoa já baixou (o `id` dele).
+    Carro(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -454,14 +484,17 @@ pub fn run_instalador() {
 fn perguntar(dono: isize, m: &Modal) -> Option<String> {
     match m {
         Modal::Jogo => dialog::pick_folder(dono, "Escolha a pasta da instalação do jogo"),
-        Modal::Motor => dialog::pick_file(dono, "Escolha o executável do motor (larp.exe)", "Executáveis", "*.exe"),
+        Modal::Motor => dialog::pick_file(dono, "Escolha o executável do motor", "Executáveis", "*.exe"),
         Modal::Saves => dialog::pick_folder(dono, "Escolha a pasta da outra instalação ou a dos saves"),
         Modal::SavesZip => dialog::pick_file(dono, "Escolha o ZIP com os saves", "Saves", "*.zip"),
         Modal::Destino => dialog::pick_folder(dono, "Escolha onde instalar o Acontese"),
         Modal::Pasta(_) => dialog::pick_folder(dono, "Escolha a pasta"),
         Modal::Capa => dialog::pick_file(dono, "Escolha uma imagem PNG ou JPG para capa", "Imagens", "*.png;*.jpg;*.jpeg"),
+        Modal::Carro(id) => {
+            let titulo = format!("Escolha o arquivo que você baixou: {}", carros::carro(id)?.arquivo);
+            dialog::pick_file(dono, &titulo, "Pacotes de carro", "*.rar;*.zip")
+        }
         Modal::PluginNeural => dialog::pick_folder(dono, "Escolha a pasta do plugin neural (DittoSR / futuro ANR)"),
-        Modal::PacoteZip => dialog::pick_file(dono, "Escolha o pacote assinado do Acontese AMD Legacy", "Pacotes", "*.zip"),
         Modal::ExeDireto => dialog::save_file(
             dono,
             "Salvar executável de início direto",
@@ -492,6 +525,7 @@ impl App {
             refresh_foto: AtomicBool::new(true),
             versao_foto: AtomicU64::new(0),
             cancelar: AtomicBool::new(false),
+            esperando: Mutex::new(None),
             exame: Mutex::new(None),
             radv_aprovado: AtomicBool::new(false),
             reiniciar: Mutex::new(None),
@@ -512,7 +546,9 @@ impl App {
         }
         vigiar(comum.clone());
         examinar(comum.clone());
-        // acontese-amdlegacy: sem procurar versão nova ao abrir (build local, rede desligada em net.rs).
+        if atualizar::configurada() {
+            procurar_atualizacao_bg(comum.clone());
+        }
 
         let now = Instant::now();
         let aviso_projeto = cfg.aviso_visto != atualizar::versao_atual();
@@ -684,10 +720,16 @@ impl App {
             }
             Modal::Saves => iniciar_importar_saves(est.s.clone(), Origem::Pasta(caminho.into()), est.cfg.clone()),
             Modal::SavesZip => iniciar_importar_saves(est.s.clone(), Origem::Zip(caminho.into()), est.cfg.clone()),
+            Modal::Carro(id) => {
+                if let Some(c) = carros::carro(&id) {
+                    *trava(&est.s.esperando) = None;
+                    iniciar_carro(est.s.clone(), &est.cfg, c, Some(caminho.into()));
+                }
+            }
             Modal::Motor => {
                 est.cfg.engine = caminho;
                 est.salvar_cfg();
-                est.avisar(true, "Caminho do motor LARP atualizado.");
+                est.avisar(true, "Caminho do motor atualizado.");
             }
             Modal::Pasta(campo) => {
                 match campo {
@@ -708,7 +750,6 @@ impl App {
                 est.salvar_cfg();
                 est.avisar(true, "Slot de plugin neural atualizado.");
             }
-            Modal::PacoteZip => iniciar_instalar_arquivo(est.s.clone(), est.cfg.clone(), PathBuf::from(caminho), est.foto.hw.vendor),
             Modal::ExeDireto => {
                 est.salvar_cfg();
                 let exe = std::env::current_exe().unwrap_or_else(|_| config::exe_dir().join(config::NOME_EXE));
@@ -1048,9 +1089,11 @@ impl App {
             Acao::EscolherPasta(c) => return Some(Modal::Pasta(c)),
             Acao::EscolherCapa => return Some(Modal::Capa),
             Acao::EscolherPluginNeural => return Some(Modal::PluginNeural),
-            Acao::InstalarDeArquivo => return Some(Modal::PacoteZip),
             Acao::CriarExeDireto => return Some(Modal::ExeDireto),
             Acao::AplicarPerfil(p) => {
+                if self.est.inst.is_none() {
+                    larp_cfg::guardar_personalizado(&self.est.cfg);
+                }
                 profiles::aplicar(&mut self.est.cfg, p);
                 if let Some(i) = self.est.inst.as_mut() {
                     i.modo = Some(p);
@@ -1114,7 +1157,7 @@ impl App {
             Acao::BaixarNvidia => iniciar_baixar_nvidia(self.est.s.clone(), self.est.cfg.clone()),
             Acao::BaixarAgility => iniciar_baixar_agility(self.est.s.clone(), self.est.cfg.clone(), self.est.foto.hw.vendor),
             Acao::AplicarNvProfile(mb) => iniciar_nv_profile(self.est.s.clone(), self.est.cfg.clone(), mb),
-            Acao::BaixarMotor => iniciar_baixar_motor(self.est.s.clone(), self.est.cfg.clone(), self.est.foto.hw.vendor),
+            Acao::BaixarMotor => iniciar_instalar_atualizacao(self.est.s.clone(), None, self.est.cfg.game_dir.clone()),
             Acao::PreloadShaders => {
                 if !self.queda_do_radv() {
                     iniciar_preload(self.est.s.clone(), self.est.cfg.clone(), self.est.foto.hw.clone());
@@ -1130,6 +1173,23 @@ impl App {
             }
             Acao::ImportarSaves => return Some(Modal::Saves),
             Acao::ImportarZip => return Some(Modal::SavesZip),
+            Acao::BaixarCarro(id) => {
+                if let Some(c) = carros::carro(&id) {
+                    esperar_carro(self.est.s.clone(), self.est.cfg.clone(), c);
+                }
+            }
+            Acao::EscolherCarro(id) => return Some(Modal::Carro(id)),
+            Acao::RemoverCarro(id) => {
+                if let Some(c) = carros::carro(&id) {
+                    iniciar_carro(self.est.s.clone(), &self.est.cfg, c, None);
+                }
+            }
+            Acao::CancelarCarro => *trava(&self.est.s.esperando) = None,
+            Acao::AlternarMod(nome) => {
+                mods::alternar(&mut self.est.cfg, &nome);
+                self.est.salvar_cfg();
+            }
+            Acao::RecarregarMods => self.est.s.refresh_foto.store(true, Ordering::Relaxed),
             Acao::ProcurarSaves => iniciar_procurar_saves(self.est.s.clone(), self.est.cfg.clone()),
             Acao::ImportarDe(p) => iniciar_importar_saves(self.est.s.clone(), Origem::Pasta(p), self.est.cfg.clone()),
             Acao::UsarPronto(i) => iniciar_importar_saves(self.est.s.clone(), Origem::Pronto(i), self.est.cfg.clone()),
@@ -1220,11 +1280,11 @@ impl App {
             }
             Acao::ProcurarAtualizacao => {
                 procurar_atualizacao_bg(self.est.s.clone());
-                self.est.avisar(true, "Consultando Releases no GitHub…");
+                self.est.avisar(true, "Procurando uma versão nova…");
             }
             Acao::InstalarAtualizacao => {
                 if let Some(v) = self.est.foto.nova_versao.clone() {
-                    iniciar_instalar_atualizacao(self.est.s.clone(), v, self.est.cfg.engine_path_for(self.est.foto.hw.vendor));
+                    iniciar_instalar_atualizacao(self.est.s.clone(), Some(v), self.est.cfg.game_dir.clone());
                 }
             }
             Acao::CriarAtalhos => {
@@ -1634,6 +1694,7 @@ fn toggle_bool(cfg: &mut Launcher, chave: &str) {
             crate::radv::testar_de_novo();
         }
         "mod_menu" => cfg.mod_menu = !cfg.mod_menu,
+        "carros" => cfg.carros = !cfg.carros,
         "fg_hudless" => cfg.fg_hudless = !cfg.fg_hudless,
         "nvapi_cvv" => cfg.nvapi_cvv = !cfg.nvapi_cvv,
         "hdr" => cfg.hdr = !cfg.hdr,
@@ -1679,12 +1740,16 @@ fn fotografar(cfg: &Launcher, com_hw: bool, hw_prev: Option<&HardwareInfo>) -> F
         motor_ok: engine.is_file(),
         motor_amd: cfg.usando_motor_amd(hw.vendor),
         motor_atual: engine.to_string_lossy().into_owned(),
+        xess: opcoes::tem_xess(cfg),
         hw,
         dlss_msg: nvidia::check_dlss_any(&dlss_dir).map(str::to_owned),
         agility_msg: nvidia::check_d3d12(&d3d12_dir),
         cache: setup::status_cache_shaders(&cfg.cache_path(), &driver),
         saves_legados: saves::detectar_saves_legados(&cfg.data_path(), &cfg.game_dir),
         partidas: titulo.map(|t| saves::partidas(&dados.join(t))).unwrap_or_default(),
+        carros: carros::lista().carros.iter().map(|c| c.situacao(&mods::pasta())).collect(),
+        tem_carloader: carros::tem_carloader(&mods::pasta()),
+        mods: mods::listar(&engine_dir),
         backups: backups.into_iter().map(|(f, quando)| (f.origem.clone(), quando, f.ultima())).collect(),
         rodando: launch::game_running(),
         fundos,
@@ -1862,6 +1927,72 @@ fn iniciar_instalacao(s: Arc<Comum>, e: crate::instalador::Escolhas) {
     });
 }
 
+/// Instala o carro se o arquivo dele já foi baixado; senão abre a página do autor e espera o arquivo chegar.
+fn esperar_carro(s: Arc<Comum>, cfg: Launcher, c: &'static Carro) {
+    const PACIENCIA: Duration = Duration::from_secs(30 * 60);
+    let espera = Some((c.id.clone(), SystemTime::now()));
+    trava(&s.esperando).clone_from(&espera);
+    std::thread::spawn(move || {
+        sistema::iniciar_thread();
+        let mut pastas = vec![mods::pasta()];
+        pastas.extend(icone::pasta_downloads());
+        let desde = espera.as_ref().map_or(SystemTime::UNIX_EPOCH, |e| e.1);
+        let (mut abriu, comecou) = (false, Instant::now());
+        // Outro carro, ou o botão de cancelar, tiram este da espera.
+        while *trava(&s.esperando) == espera {
+            if let Some(p) = c.achar_baixado(&pastas) {
+                *trava(&s.esperando) = None;
+                iniciar_carro(s, &cfg, c, Some(p));
+                return;
+            }
+            if !abriu {
+                abriu = true;
+                abrir_externo(&c.pagina);
+            }
+            let outra = c.outra_versao(&pastas, desde);
+            if outra {
+                trava(&s.avisos).push((false, format!("O autor do {} lançou outra versão, que ainda não conferimos. Ela não foi instalada.", c.nome)));
+            }
+            if outra || comecou.elapsed() > PACIENCIA {
+                *trava(&s.esperando) = None;
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+}
+
+/// Instala o carro que veio em `arquivo`; sem arquivo, remove.
+fn iniciar_carro(s: Arc<Comum>, cfg: &Launcher, c: &'static Carro, arquivo: Option<PathBuf>) {
+    if trava(&s.tarefa).is_some() {
+        trava(&s.avisos).push((false, "Aguarde a tarefa atual terminar.".to_owned()));
+        return;
+    }
+    s.cancelar.store(false, Ordering::Relaxed);
+    let titulo = if arquivo.is_some() { format!("Instalando o {}", c.nome) } else { format!("Removendo o {}", c.nome) };
+    set_tarefa(&s, &titulo, "Conferindo os arquivos…", None, arquivo.is_some());
+    let (jogo, ligados) = (cfg.game_dir.clone(), cfg.carros);
+    std::thread::spawn(move || {
+        sistema::iniciar_thread();
+        let pasta = mods::pasta();
+        let r = if launch::game_running() {
+            Err("Feche o jogo antes de mexer nos carros.".to_owned())
+        } else if let Some(arquivo) = &arquivo {
+            std::fs::read(arquivo)
+                .map_err(|e| format!("Não deu para ler {}: {e}", arquivo.display()))
+                .and_then(|dados| carros::instalar(&pasta, Path::new(&jogo), c, &dados, &mut |t| set_tarefa(&s, &titulo, t, None, true), &s.cancelar))
+        } else {
+            carros::remover(&pasta, c)
+        };
+        match r {
+            Err(e) => fim_tarefa(&s, false, e),
+            Ok(()) if arquivo.is_none() => fim_tarefa(&s, true, format!("{} removido.", c.nome)),
+            Ok(()) if ligados => fim_tarefa(&s, true, format!("{} instalado! No jogo: F4, VEÍCULOS, CARROS DE MOD.", c.nome)),
+            Ok(()) => fim_tarefa(&s, true, format!("{} instalado! Ligue \"Usar os carros no jogo\" para ele aparecer.", c.nome)),
+        }
+    });
+}
+
 fn iniciar_mod(s: Arc<Comum>) {
     if trava(&s.tarefa).is_some() {
         return;
@@ -1889,13 +2020,8 @@ fn iniciar_corrigir_tudo(s: Arc<Comum>, cfg: Launcher, hw: HardwareInfo) {
         let engine = cfg.engine_path_for(hw.vendor);
         let engine_dir = cfg.engine_dir_for(hw.vendor);
         if !engine.is_file() {
-            set_tarefa(&s, "Corrigindo Tudo (1/4)", "Baixando motor LarpCity assinado…", None, false);
-            if let Err(e) = atualizar::baixar_motor(&engine, &mut |done, tot, txt| {
-                set_tarefa(&s, "Corrigindo Tudo (1/4)", txt, (tot > 0).then(|| done as f32 / tot as f32), false);
-            }) {
-                fim_tarefa(&s, false, format!("Baixar motor: {e}"));
-                return;
-            }
+            *trava(&s.tarefa) = None;
+            return iniciar_instalar_atualizacao(s, None, cfg.game_dir);
         }
 
         if hw.vendor == GpuVendor::Nvidia && !matches!(hw.shader_heap, ShaderHeapStatus::Configurado(_)) {
@@ -1977,21 +2103,6 @@ fn iniciar_nv_profile(s: Arc<Comum>, cfg: Launcher, mb: u32) {
         match setup::aplicar_nv_profile_uac(&cfg.engine_path(), mb) {
             Ok(()) => fim_tarefa(&s, true, format!("NVIDIA Shader Heap configurado para {mb} MiB!")),
             Err(e) => fim_tarefa(&s, false, e),
-        }
-    });
-}
-
-fn iniciar_baixar_motor(s: Arc<Comum>, cfg: Launcher, vendor: GpuVendor) {
-    if trava(&s.tarefa).is_some() {
-        return;
-    }
-    set_tarefa(&s, "Motor LARP", "Procurando última Release assinada…", None, false);
-    std::thread::spawn(move || {
-        match atualizar::baixar_motor(&cfg.engine_path_for(vendor), &mut |done, tot, txt| {
-            set_tarefa(&s, "Motor LARP", txt, (tot > 0).then(|| done as f32 / tot as f32), false);
-        }) {
-            Ok(tag) => fim_tarefa(&s, true, format!("Motor LARP ({tag}) instalado e verificado!")),
-            Err(e) => fim_tarefa(&s, false, format!("Motor: {e}")),
         }
     });
 }
@@ -2117,9 +2228,9 @@ fn iniciar_zip_logs(s: Arc<Comum>, cfg: Launcher, vendor: GpuVendor) {
     if trava(&s.tarefa).is_some() {
         return;
     }
-    set_tarefa(&s, "Pacote de Suporte", "Gerando zip sanitizado com larp zip-logs…", Some(0.5), false);
+    set_tarefa(&s, "Pacote de Suporte", "Juntando os registros, sem o seu nome…", Some(0.5), false);
     std::thread::spawn(move || {
-        match setup::exportar_zip_logs(&cfg, vendor) {
+        match crate::suporte::exportar(&cfg, vendor) {
             Ok(p) => {
                 abrir_externo(&p.parent().unwrap_or_else(|| Path::new(".")).to_string_lossy());
                 fim_tarefa(&s, true, format!("Pacote criado: {}", p.display()));
@@ -2149,39 +2260,28 @@ fn procurar_atualizacao_bg(s: Arc<Comum>) {
     });
 }
 
-fn iniciar_instalar_atualizacao(s: Arc<Comum>, v: atualizar::Versao, motor: PathBuf) {
+/// Baixa e instala a versão nova; sem `nova`, a última de novo, por cima desta (o motor sumiu ou estragou).
+fn iniciar_instalar_atualizacao(s: Arc<Comum>, nova: Option<atualizar::Versao>, jogo: String) {
     if trava(&s.tarefa).is_some() {
         return;
     }
-    let tag = v.tag.clone();
-    set_tarefa(&s, &format!("Atualizando para {tag}"), "Baixando e validando assinatura…", None, false);
+    s.cancelar.store(false, Ordering::Relaxed);
+    let titulo = nova.as_ref().map_or("Instalando de novo".to_owned(), |v| format!("Atualizando para {}", v.tag));
+    set_tarefa(&s, &titulo, "Procurando uma versão nova…", None, true);
     std::thread::spawn(move || {
-        match atualizar::instalar(&v, &motor, &mut |done, tot, txt| {
-            set_tarefa(&s, &format!("Atualizando para {tag}"), txt, (tot > 0).then(|| done as f32 / tot as f32), false);
-        }) {
-            Ok(exe) => {
-                *trava(&s.reiniciar) = Some((exe, tag));
+        let r = nova.map_or_else(atualizar::ultima, |v| Ok(Some(v))).and_then(|v| v.ok_or("Ainda não há versão para baixar na página do projeto.".to_owned())).and_then(|v| {
+            let mut andamento = |feito: u64, total: u64, texto: &str| {
+                // Só o download pode ser cancelado.
+                set_tarefa(&s, &titulo, texto, (total > 0).then(|| feito as f32 / total as f32), total > 0);
+            };
+            atualizar::instalar(&v, &jogo, &mut andamento, &s.cancelar).map(|exe| (exe, v.tag))
+        });
+        match r {
+            Ok(novo) => {
+                *trava(&s.reiniciar) = Some(novo);
                 *trava(&s.tarefa) = None;
             }
             Err(e) => fim_tarefa(&s, false, format!("Atualização: {e}")),
-        }
-    });
-}
-
-fn iniciar_instalar_arquivo(s: Arc<Comum>, cfg: Launcher, zip: PathBuf, vendor: GpuVendor) {
-    if trava(&s.tarefa).is_some() {
-        return;
-    }
-    set_tarefa(&s, "Instalando pacote .zip local", "Conferindo assinatura ECDSA P-256…", None, false);
-    std::thread::spawn(move || {
-        match atualizar::instalar_de_arquivo(&zip, &cfg.engine_path_for(vendor), &mut |done, tot, txt| {
-            set_tarefa(&s, "Instalando pacote .zip local", txt, (tot > 0).then(|| done as f32 / tot as f32), false);
-        }) {
-            Ok((exe, tag)) => {
-                *trava(&s.reiniciar) = Some((exe, tag));
-                *trava(&s.tarefa) = None;
-            }
-            Err(e) => fim_tarefa(&s, false, format!("Pacote local: {e}")),
         }
     });
 }

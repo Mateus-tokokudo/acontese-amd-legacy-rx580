@@ -36,6 +36,25 @@ pub struct VersaoNotas {
 
 pub const HISTORICO: &[VersaoNotas] = &[
     VersaoNotas {
+        versao: "v1.20.0",
+        data: "28/12/2026",
+        titulo: "Visual novo, FSR 4, carros de mod e atualização automática",
+        itens: &[
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Visual próprio: os contadores do F9, o menu F10 e o aviso de shaders foram redesenhados com a cara do Acontese." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "FSR 4 e geração de quadros na tela de jogar. O FSR 4 leve deixa a imagem mais limpa e tira uns 3 FPS." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Atualização pelo launcher: daqui em diante ele avisa quando sai uma versão nova e instala com um clique." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Mod menu novo, com fotos, prévia em 3D, troca de personagem, guarda-roupa e modo Caos. Só para jogar offline." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Página Mods: carros de mod, mod menu e outros mods, cada um com a sua chave. Tudo começa desligado." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Modo Personalizado no F10: mudou uma opção, ele guarda o seu ajuste, e os modos prontos continuam como são." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Botão Sair do jogo no menu F10." },
+            ItemMudanca { tag: TagMudanca::Correcao, texto: "A chuva voltou a ser desenhada. Antes, o chão molhava e as gotas não apareciam." },
+            ItemMudanca { tag: TagMudanca::Correcao, texto: "Uma queda em que a imagem congelava e o jogo fechava 30 segundos depois." },
+            ItemMudanca { tag: TagMudanca::Correcao, texto: "Geração de quadros com ritmo mais regular e menos rastro atrás do carro. Em alta velocidade ainda sobra um pouco." },
+            ItemMudanca { tag: TagMudanca::Correcao, texto: "O pacote de logs agora leva os registros desta partida e da anterior, sem o seu nome de usuário." },
+            ItemMudanca { tag: TagMudanca::Melhoria, texto: "O modo Desempenho agora se chama Seco. É o mesmo modo." },
+        ],
+    },
+    VersaoNotas {
         versao: "v0.5.0",
         data: "27/12/2026",
         titulo: "A noite de volta, TV sem piscar e mais FPS",
@@ -98,19 +117,19 @@ pub const HISTORICO: &[VersaoNotas] = &[
     VersaoNotas {
         versao: "v1.3.0",
         data: "08/12/2026",
-        titulo: "Auto-detecção NVIDIA/AMD e motor LarpCity v1.2.4",
+        titulo: "Auto-detecção NVIDIA/AMD e motor v1.2.4",
         itens: &[
-            ItemMudanca { tag: TagMudanca::Novo, texto: "Auto-detecção NVIDIA/AMD: usa engine\\larp.exe (NVIDIA) ou engine\\amd\\larp.exe (AMD Radeon WIP) no mesmo launcher." },
-            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Motor atualizado para LarpCity v1.2.4 (e canal v1.2.4-amd WIP para testes AMD com Anti-Lag 2 e fsr_fg_version)." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Auto-detecção NVIDIA/AMD: usa engine (NVIDIA) ou engine\\amd (AMD Radeon WIP) no mesmo launcher." },
+            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Motor atualizado para v1.2.4 (e canal v1.2.4-amd WIP para testes AMD com Anti-Lag 2 e fsr_fg_version)." },
             ItemMudanca { tag: TagMudanca::Melhoria, texto: "Atualizando da v1.2.0 ou anterior: a 1ª partida recompila o cache de shaders/pipelines uma vez (Cache: FULL)." },
         ],
     },
     VersaoNotas {
         versao: "v1.2.0",
         data: "07/12/2026",
-        titulo: "Motor LARP v1.2.0",
+        titulo: "Motor v1.2.0",
         itens: &[
-            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Motor atualizado para o LARP v1.2.0: correções de sombras, RT e shaders, e proteção de VRAM/RAM em placas de 8–10 GB." },
+            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Motor atualizado para o v1.2.0: correções de sombras, RT e shaders, e proteção de VRAM/RAM em placas de 8–10 GB." },
             ItemMudanca { tag: TagMudanca::Melhoria, texto: "A 1ª partida depois da atualização recompila o cache de shaders uma vez (alguns minutos)." },
         ],
     },
@@ -120,24 +139,24 @@ pub const HISTORICO: &[VersaoNotas] = &[
         titulo: "Visual Leonida e menu F10 completo",
         itens: &[
             ItemMudanca { tag: TagMudanca::Novo, texto: "Visual Leonida e logo AN na janela, na barra lateral e nos atalhos." },
-            ItemMudanca { tag: TagMudanca::Correcao, texto: "Todas as opções do menu F10 do LARP estão desbloqueadas." },
+            ItemMudanca { tag: TagMudanca::Correcao, texto: "Todas as opções do menu F10 estão desbloqueadas." },
         ],
     },
     VersaoNotas {
         versao: "v1.1.0",
         data: "06/12/2026",
-        titulo: "Motor LARP e telemetria ao vivo",
+        titulo: "Motor e telemetria ao vivo",
         itens: &[
-            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Motor atualizado para a base LARP v1.1.6+, com migração das configurações da v1.0." },
+            ItemMudanca { tag: TagMudanca::Melhoria, texto: "Motor atualizado para a base v1.1.6+, com migração das configurações da v1.0." },
             ItemMudanca { tag: TagMudanca::Novo, texto: "Assistente de primeiros passos e monitor de FPS, memória e gargalos em tempo real." },
         ],
     },
     VersaoNotas {
         versao: "v1.0.1",
         data: "01/12/2026",
-        titulo: "Launcher VIctory em repositório próprio",
+        titulo: "Launcher em repositório próprio",
         itens: &[
-            ItemMudanca { tag: TagMudanca::Novo, texto: "Pacote portátil com o motor VIctory e atualizações assinadas." },
+            ItemMudanca { tag: TagMudanca::Novo, texto: "Pacote portátil com o motor e atualizações assinadas." },
             ItemMudanca { tag: TagMudanca::Novo, texto: "Simulação de orçamento de memória para PCs com 8 GB de VRAM e 16 GB de RAM." },
         ],
     },

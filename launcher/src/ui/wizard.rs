@@ -264,9 +264,9 @@ fn etapa_componentes(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alvos: &mu
         y = item(gfx, est, alvos, x, y, w, NivelSaude::Erro, t, Some(("Conferir", Acao::Examinar)));
     }
     y = if est.foto.motor_ok {
-        item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Motor do jogo (larp.exe) instalado", None)
+        item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Motor do jogo instalado", None)
     } else {
-        item(gfx, est, alvos, x, y, w, NivelSaude::Erro, "Motor do jogo (larp.exe) não encontrado: rode o instalador de novo", None)
+        item(gfx, est, alvos, x, y, w, NivelSaude::Erro, "Motor do jogo não encontrado: rode o instalador de novo", None)
     };
     let _ = match &ex.placa {
         Ok(t) if t.radv => item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Driver RADV funcionando na sua placa", None),
@@ -291,9 +291,9 @@ fn etapa_componentes(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alvos: &mu
     );
     let f = &est.foto;
     y = if f.motor_ok {
-        item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Motor do jogo (larp.exe) instalado", None)
+        item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "Motor do jogo instalado", None)
     } else {
-        item(gfx, est, alvos, x, y, w, NivelSaude::Erro, "Motor do jogo (larp.exe) não encontrado: rode o instalador de novo", None)
+        item(gfx, est, alvos, x, y, w, NivelSaude::Erro, "Motor do jogo não encontrado: rode o instalador de novo", None)
     };
     y = item(gfx, est, alvos, x, y, w, NivelSaude::Ok, "DittoSR e FSR já vêm no pacote", None);
     y = match (&f.agility_msg, f.hw.is_windows_10()) {
@@ -332,10 +332,10 @@ fn etapa_componentes_nvidia(gfx: &Gfx, x: f32, y: f32, w: f32, est: &Estado, alv
 
     let f = &est.foto;
     if f.motor_ok {
-        let rotulo_ok = if f.motor_amd { "Motor AMD instalado" } else { "Motor do jogo (larp.exe) instalado" };
+        let rotulo_ok = if f.motor_amd { "Motor AMD instalado" } else { "Motor do jogo instalado" };
         y = item(gfx, est, alvos, x, y, w, NivelSaude::Ok, rotulo_ok, None);
     } else {
-        y = item(gfx, est, alvos, x, y, w, NivelSaude::Erro, "Motor do jogo (larp.exe) não encontrado", Some(("Baixar motor", Acao::BaixarMotor)));
+        y = item(gfx, est, alvos, x, y, w, NivelSaude::Erro, "Motor do jogo não encontrado", Some(("Baixar motor", Acao::BaixarMotor)));
     }
     if f.hw.vendor == GpuVendor::Nvidia {
         let rec_mb = f.hw.heap_recomendado_mb();

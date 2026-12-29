@@ -11,7 +11,7 @@ mod plataforma;
 #[path = "linux.rs"]
 mod plataforma;
 
-pub use plataforma::{criar_atalhos, remover_atalhos};
+pub use plataforma::{criar_atalhos, pasta_downloads, remover_atalhos};
 
 const MAGIC_DIRETO: &[u8; 16] = b"ACONTESE_DIRETO1";
 const MAX_ALVO_DIRETO: u32 = 32_768;

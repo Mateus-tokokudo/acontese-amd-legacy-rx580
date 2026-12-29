@@ -65,6 +65,7 @@ fn sincronizar_em(
         ("frame_rate", cfg.frame_rate.as_str()),
         ("sync_interval", cfg.sync_interval.as_str()),
         ("upscaler", cfg.upscaler.as_str()),
+        ("fsr4", cfg.fsr4.as_str()),
         ("scaling_mode", cfg.scaling_mode.as_str()),
         ("upscaler_mode", cfg.upscaler_mode.as_str()),
         ("upscaler_sharpening", cfg.upscaler_sharpening.as_str()),
@@ -93,7 +94,7 @@ fn sincronizar_em(
         &existing_settings,
         &picture_pairs,
         Some("[picture]"),
-        "; Configuracoes sincronizadas pelo Acontese AMD Legacy\r\n",
+        concat!("; Configuracoes sincronizadas pelo ", nome!(), "\r\n"),
     );
 
     let mut extra_updates: Vec<(String, String)> = Vec::new();
@@ -112,7 +113,7 @@ fn sincronizar_em(
             &updated_settings,
             &refs,
             Some("[untested]"),
-            "; Configuracoes sincronizadas pelo Acontese AMD Legacy\r\n",
+            concat!("; Configuracoes sincronizadas pelo ", nome!(), "\r\n"),
         );
     }
     std::fs::write(settings_path, updated_settings)
@@ -154,6 +155,8 @@ fn sincronizar_menu_style(cfg: &Launcher, menu_path: &Path) -> Result<(), String
         "console".to_owned(),
         if cfg.console == "series-s" { "series-s" } else { "series-x" }.to_owned(),
     );
+    // O F10 mostra e troca o modo: ele precisa saber se as correções de imagem (que o Seco desliga) estão ligadas.
+    vals.insert("image_fixes".to_owned(), if cfg.correcoes { "1" } else { "0" }.to_owned());
     if cfg.display_mode != "windowed" {
         vals.insert("display_mode".to_owned(), "borderless".to_owned());
     } else {
@@ -219,6 +222,22 @@ fn sincronizar_menu_style(cfg: &Launcher, menu_path: &Path) -> Result<(), String
         .map_err(|e| format!("não deu para gravar {}: {e}", menu_path.display()))
 }
 
+/// Antes de um modo pronto entrar por cima do Personalizado: guarda as escolhas da pessoa onde o F10 as procura, para o
+/// cartão "Personalizado" de lá trazê-las de volta.
+pub fn guardar_personalizado(cfg: &Launcher) {
+    if let Some(settings) = settings_ini_path(cfg).filter(|_| cfg.perfil == "custom") {
+        if let Err(e) = guardar_personalizado_em(cfg, &settings) {
+            eprintln!("o modo Personalizado não foi guardado: {e}");
+        }
+    }
+}
+
+fn guardar_personalizado_em(cfg: &Launcher, settings: &Path) -> std::io::Result<()> {
+    let opcoes = std::fs::read_to_string(settings)?;
+    let texto = format!("image_fixes = {}\n{opcoes}", if cfg.correcoes { "1" } else { "0" });
+    std::fs::write(settings.with_file_name("personalizado.ini"), texto)
+}
+
 /// Puxa alterações feitas pelo usuário no menu `F10` (`settings.ini`, `menu_style.ini`,
 /// `controls.ini`) para `Launcher`.
 pub fn importar_de_settings(cfg: &mut Launcher) {
@@ -237,6 +256,7 @@ fn importar_de(cfg: &mut Launcher, settings_path: &Path, menu_path: &Path, ctrl_
         if let Some(v) = map.get("frame_rate") { cfg.frame_rate = v.clone(); }
         if let Some(v) = map.get("sync_interval") { cfg.sync_interval = v.clone(); }
         if let Some(v) = map.get("upscaler") { cfg.upscaler = v.clone(); }
+        if let Some(v) = map.get("fsr4") { cfg.fsr4 = v.clone(); }
         if let Some(v) = map.get("scaling_mode") { cfg.scaling_mode = v.clone(); }
         if let Some(v) = map.get("upscaler_mode") { cfg.upscaler_mode = v.clone(); }
         if let Some(v) = map.get("upscaler_sharpening") { cfg.upscaler_sharpening = v.clone(); }
@@ -275,6 +295,10 @@ fn importar_de(cfg: &mut Launcher, settings_path: &Path, menu_path: &Path, ctrl_
             && matches!(v.as_str(), "series-s" | "series-x")
         {
             cfg.console = v.clone();
+        }
+        // (Sem a chave, o arquivo é de uma versão anterior: vale o que o launcher já tinha.)
+        if let Some(v) = map.get("image_fixes") {
+            cfg.correcoes = v != "0";
         }
         cfg.display_mode = if map.get("display_mode").is_some_and(|v| v == "borderless") {
             "borderless".to_owned()
@@ -357,7 +381,7 @@ fn garantir_controls_ini_em(path: &Path) -> Result<(), String> {
     if path.is_file() {
         return Ok(());
     }
-    let mut init = String::from("; Controles Teclado e Mouse - Acontese AMD Legacy\r\n");
+    let mut init = String::from(concat!("; Controles Teclado e Mouse - ", nome!(), "\r\n"));
     for (k, v) in default_controls_binds() {
         init.push_str(&format!("{k} = {v}\r\n"));
     }
@@ -614,6 +638,22 @@ mod tests {
         assert_eq!(cfg2.menu_see, "40");
         assert_eq!(cfg2.menu_text, "large");
         assert_eq!(cfg2.game_extras.get("shadow_soft_shadows").map(String::as_str), Some("low"));
+        assert_eq!(cfg2.correcoes, cfg.correcoes);
+
+        // O Seco escolhido no F10 desliga as correções; um arquivo sem a chave não mexe nelas.
+        let sem = m_txt.replace("image_fixes = 1\n", "");
+        std::fs::write(&menu, format!("{sem}image_fixes = 0\n")).unwrap();
+        importar_de(&mut cfg2, &settings, &menu, &ctrls);
+        assert!(!cfg2.correcoes);
+        std::fs::write(&menu, sem).unwrap();
+        importar_de(&mut cfg2, &settings, &menu, &ctrls);
+        assert!(!cfg2.correcoes);
+
+        // O Personalizado guardado é o que valia.
+        guardar_personalizado_em(&cfg2, &settings).unwrap();
+        let guardado = parse_ini(&std::fs::read_to_string(settings.with_file_name("personalizado.ini")).unwrap());
+        assert_eq!(guardado.get("image_fixes").map(String::as_str), Some("0"));
+        assert_eq!(guardado.get("shadow_soft_shadows").map(String::as_str), Some("low"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

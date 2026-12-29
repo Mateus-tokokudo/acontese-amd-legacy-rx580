@@ -1,5 +1,47 @@
 # Histórico de alterações
 
+## 1.20
+
+Para Windows e Linux. Quase tudo foi testado só no Linux, numa RX 580 2048SP.
+
+O número pulou da 0.5.0 para a 1.20 para o Acontese das placas AMD e o das Nvidia seguirem a mesma contagem.
+
+### Carros e mods
+
+- **Página Mods no lançador.** Tudo nela começa desligado, e cada coisa tem a sua chave.
+- **Carros de mod**, trazidos do Acontese das placas Nvidia: Vectra, Jetta, Saveiro e a Trailblazer da PM de São Paulo. O lançador abre a página do autor, espera o arquivo chegar, confere se é o que já vimos e instala. Nenhum instalador de terceiros é aberto. Quem põe os carros no jogo é o Car Loader, de Lqpv, baixado da página dele. No Linux é preciso ter o `bsdtar` ou o 7-Zip para os pacotes `.rar`.
+- **Outros mods.** Os `.dll` e `.asi` da pasta `mods` aparecem numa lista, e só entra no jogo o que você ligar. Antes, ligar o mod menu abria tudo o que estivesse na pasta: quem usava outros mods precisa ligá-los uma vez.
+
+### Visual e menus
+
+- **Visual próprio.** Os contadores do F9, o menu F10 e o aviso de shaders sendo preparados foram redesenhados do zero, com a marca nova do Acontese. O F9 tem dois tamanhos: o pequeno, uma faixa fina com o essencial, e o completo, com gráfico, 1% mais baixo, o que está segurando o FPS e a memória: a RAM do jogo, a do PC todo e a VRAM que o jogo usa. O aviso de shaders é uma faixa fina no topo e não cobre mais o jogo.
+- **Modo Personalizado no F10.** Seco, Balanceado, Qualidade e Ultra agora são conjuntos completos: escolher um deles devolve todas as opções, não só o tamanho da imagem. Mudou qualquer uma, o modo passa a Personalizado, que fica guardado para você voltar a ele quando quiser.
+- **F10 mais difícil de mexer sem querer.** As setas só mudam um valor depois do **A** (ou Enter) em cima dele, e o **B** desiste. A seta para a esquerda leva às páginas e aos botões Reiniciar e Sair.
+- **Sair do jogo** no F10. Pede para apertar duas vezes, para não perder a partida sem querer.
+- **FSR 4 e geração de quadros na tela de jogar.** Antes estavam só nos ajustes avançados. O FSR 4 leve deixa a imagem mais limpa que a do modo normal e tira uns 3 FPS; o FSR 4 completo é bem mais pesado. A geração de quadros continua desligada de fábrica.
+- **O modo Desempenho agora se chama Seco.** É o mesmo modo, com um nome que diz o que ele faz: corta quase tudo.
+- **O motor agora se chama `AconteseLegacy.exe`.** Os créditos dos projetos de que ele veio continuam no Sobre e no `PROVENANCE.md`.
+- **Atualização pelo launcher.** Da 1.20 em diante, ele avisa quando sai uma versão nova e instala com um clique, sem mexer nos saves nem nas configurações. Só aceita instaladores assinados por nós. Quem está na 0.5.0 ou antes baixa esta à mão uma última vez.
+
+### O que corrigimos
+
+- **A chuva que não aparecia.** O jogo molhava o chão, mas não desenhava as gotas. Eram três defeitos somados. O primeiro é do próprio jogo, que no mapa livre pedia zero gotas; essa correção é da comunidade (KetcappDev, Enlil e kGierek), já vem ligada e pode ser desligada no F10, em Imagem ("Conserto da chuva"). Os outros dois eram nossos: o lançador desligava a passagem que cria as gotas, para economizar tempo, e a névoa que o motor calcula adiantada fazia a placa descartar as gotas logo depois de desenhá-las. A névoa continua adiantada, sem perder desempenho. A chuva pesa: se o FPS cair demais, desligue-a no F10.
+- **Uma queda em que a imagem congelava e, 30 segundos depois, o jogo fechava.** A lista em que o jogo guarda pedaços de memória podia fechar em círculo. O motor agora evita isso e, se acontecer, refaz a lista. Nos testes que imitam a lista, a trava some; no jogo de verdade ela é rara, e só o uso vai confirmar.
+- **Geração de quadros.** O quadro do jogo aparecia fora do meio do tempo, e o carro em velocidade deixava para-choque repetido, manchas na pista e uma sombra que travava. O ritmo ficou regular, e quase tudo isso sumiu, no FSR e no MVFG. Em alta velocidade ainda sobra um pouco de rastro atrás e ao lado do carro.
+- **O rastro de luz atrás do carro**, que aparecia mesmo sem geração de quadros, ficou menor.
+- **O pacote de logs do lançador.** Saía quase vazio. Agora leva os registros desta partida e da anterior, as quedas e as configurações, sem o nome de usuário nem o do computador. A cópia de memória das quedas fica de fora.
+
+### Mod menu
+
+- **Mod menu novo**, com fotos de carros, armas e personagens, prévia em 3D, carros especiais, troca de personagem, guarda-roupa, guarda-costas, animações, clima, locais do mapa, ESP, radar e o modo Caos. Só para jogar offline. **F4** ou **RB + esquerda** abre.
+- **O menu agora é desenhado pelo próprio motor.** Antes ele abria uma janela por cima do jogo, e no Windows só aparecia com o jogo em janela. Outros mods também podem usar esse caminho (`acontese_mod_ligar`, em `engine/crates/larp-gpu/src/overlay/mods.rs`).
+
+### O que ainda falta
+
+- Sombra quadrada que segue o personagem em alguns lugares, árvores que se deformam de longe, quadradinhos pretos perto das barras de cinema e uma cutscene que pode sair preta à noite.
+- O FSR 4, a geração de quadros e o mod menu novo ainda não foram testados no Windows.
+- Os carros de mod já rodaram no motor das placas Nvidia; na RX 580 ainda não foram testados.
+
 ## 0.5.0
 
 Para Windows e Linux.

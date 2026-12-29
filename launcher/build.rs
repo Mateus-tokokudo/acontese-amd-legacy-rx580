@@ -37,13 +37,13 @@ BEGIN
   BEGIN
     BLOCK "041604B0"
     BEGIN
-      VALUE "CompanyName", "VIctory Brasil"
-      VALUE "FileDescription", "Acontese AMD Legacy"
+      VALUE "CompanyName", "Equipe Acontese"
+      VALUE "FileDescription", "Acontese"
       VALUE "FileVersion", "{versao}"
       VALUE "InternalName", "AconteseAMDLegacy"
       VALUE "LegalCopyright", "GPL-3.0-or-later"
       VALUE "OriginalFilename", "AconteseAMDLegacy.exe"
-      VALUE "ProductName", "Acontese AMD Legacy"
+      VALUE "ProductName", "Acontese"
       VALUE "ProductVersion", "{versao}"
     END
   END

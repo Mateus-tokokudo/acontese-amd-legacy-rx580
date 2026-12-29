@@ -178,6 +178,10 @@ pub fn maiusculas(s: &str) -> String {
 
 /// `s` no idioma atual; sem tradução, o próprio `s`.
 pub fn tr(s: &str) -> Cow<'_, str> {
+    crate::edicao::com_o_nome(traduzido(s))
+}
+
+fn traduzido(s: &str) -> Cow<'_, str> {
     let i = ATUAL.load(Ordering::Relaxed);
     if i == 0 || !s.chars().any(char::is_alphabetic) {
         return Cow::Borrowed(s);

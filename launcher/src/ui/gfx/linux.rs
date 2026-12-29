@@ -753,11 +753,16 @@ impl Tela {
         self.fim_camada();
     }
 
-    pub fn logo_marca(&self, r: Ret) {
-        let lado = r.w.min(r.h);
-        let marca = Ret::new(r.x + (r.w - lado) / 2.0, r.y + (r.h - lado) / 2.0, lado, lado);
-        self.arredondado(marca, lado / 4.0, Cor::hex(0xA72D38));
-        self.texto_meio("A", Estilo::Forte, marca, Alinha::Centro, Cor::hex(0xFFFFFF));
+    /// Figuras fechadas pintadas juntas com o degradê `nome`; uma dentro da outra, no sentido contrário, é um furo.
+    pub fn figuras(&self, _nome: &'static str, figuras: &[Vec<(f32, f32)>], paradas: &[(f32, Cor)], de: (f32, f32), ate: (f32, f32)) {
+        let mut pb = PathBuilder::new();
+        for f in figuras {
+            for (i, &(x, y)) in f.iter().enumerate() {
+                if i == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }
+            }
+            pb.close();
+        }
+        self.forma(pb.finish(), linear(paradas, de, ate), None);
     }
 
     /// O pôr do sol de Leonida desenhado em código (céu, sol listrado, mar e palmeiras): o fundo quando não há imagem.

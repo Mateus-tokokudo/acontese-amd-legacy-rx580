@@ -116,8 +116,7 @@ pub fn check_fsr(dir: &Path) -> Result<String, String> {
 /// binários opcionais sem Authenticode, como MFGUnlocker).
 pub fn sha256_file(path: &Path) -> Result<String, String> {
     let data = std::fs::read(path).map_err(|e| format!("não deu para ler {}: {e}", path.display()))?;
-    let hash = atualizar::sha256_bytes(&data)?;
-    Ok(atualizar::para_hex(&hash))
+    Ok(atualizar::sha256_hex(&data))
 }
 
 /// No Linux não há Authenticode: vale a lista de SHA-256 do pacote (`motor_confiavel.txt`), que só tem DLLs da Microsoft

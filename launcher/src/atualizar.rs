@@ -1,343 +1,240 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Do AconteseNvidia 1.3.0, de baianoleek e badDevelopper; modificado em 2026 pela Equipe Acontese (Acontese AMD Legacy).
-// Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
-//! Atualização automática pelas Releases do GitHub. Acontese AMD Legacy: DESLIGADA (REPO e chave vazios) até o
-//! projeto ter repositório e chave próprios; antes apontava para as Releases do AconteseNvidia original.
-//! O launcher confere a última Release do repositório, baixa o pacote `.zip` e a
-//! assinatura `.zip.sig`, valida a assinatura ECDSA P-256 sobre o SHA-256 do zip
-//! via CNG do Windows com a chave pública embutida e atualiza `AconteseAMDLegacy.exe`,
-//! `engine/larp.exe` e `engine/shader-replace/*`.
+// Copyright (C) 2026 Equipe Acontese (Acontese AMD Legacy). Termos adicionais (GPL-3.0, seção 7): PROVENANCE.md.
+//! Atualização automática pela página do projeto no GTA Hub (git.gtahub.st).
+//!
+//! O lançador pergunta qual é a última versão. Se for mais nova, a pessoa clica em atualizar: ele baixa o instalador daquela
+//! versão para este sistema, confere a assinatura e o roda sobre esta mesma pasta ([`crate::instalador`]), que troca o
+//! motor, o lançador e o que mais mudou e deixa saves e configurações como estão.
+//!
+//! A assinatura (`<instalador>.sig`, em hexadecimal) é ECDSA P-256 com SHA-256 sobre o nome e o conteúdo do arquivo: um
+//! instalador antigo, mesmo assinado, não passa por um novo. A chave privada fica só com quem publica (`--gerar-chave` e
+//! `--assinar`); a pública é a de `chave_publica.txt`, e sem ela nada é aceito.
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::AtomicBool;
+
+use p256::ecdsa::signature::{DigestSigner, DigestVerifier};
+use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
+use sha2::{Digest, Sha256};
 
 use crate::json::{self, Value};
-use crate::{config, launch, net, setup};
+use crate::{config, instalador, launch, net, sistema};
 
-/// O repositório das Releases (vazio quando desativado).
-pub const REPO: &str = "";
 /// A página do projeto, para os botões do Sobre.
 pub const PAGINA: &str = "https://git.gtahub.st/baianoleek2/acontese-amd-legacy";
 /// O Discord oficial, para acompanhar o projeto.
 pub const DISCORD: &str = "https://discord.gg/nJYdTDy462";
-const PREFIXO_PACOTE: &str = "acontese-amd-legacy-v";
-const SUFIXO_PACOTE: &str = "-win-x64.zip";
-
-/// Chave pública ECDSA P-256 (`BCRYPT_ECCPUBLIC_BLOB` em hex). Vazia: nenhum pacote é aceito (a do AconteseNvidia
-/// original foi tirada, para este lançador não instalar pacotes de outro projeto).
-const CHAVE_PUBLICA: &str = "";
+/// A lista, e não `releases/latest`: esse endereço pula as versões marcadas como pré-lançamento, e as nossas são.
+const VERSOES: &str = "https://git.gtahub.st/api/v1/repos/baianoleek2/acontese-amd-legacy/releases?limit=10";
+/// A chave pública (ponto P-256 sem compressão, em hexadecimal).
+const CHAVE_PUBLICA: &str = include_str!("../chave_publica.txt");
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Versao {
     pub tag: String,
     pub nome: String,
-    pub notas: String,
-    pub pacote: Option<(String, u64)>,
-    pub assinatura: Option<String>,
+    /// Os endereços do instalador deste sistema e da assinatura dele, e o tamanho do primeiro.
+    instalador: String,
+    assinatura: String,
+    tamanho: u64,
 }
 
 pub fn versao_atual() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
+fn chave_publica() -> Option<VerifyingKey> {
+    VerifyingKey::from_sec1_bytes(&de_hex(CHAVE_PUBLICA)?).ok()
+}
+
 pub fn configurada() -> bool {
     static VALIDA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    !REPO.is_empty()
-        && *VALIDA.get_or_init(|| de_hex(CHAVE_PUBLICA).is_some_and(|bloco| cng::publica_valida(&bloco)))
+    *VALIDA.get_or_init(|| chave_publica().is_some())
 }
 
-fn numeros(v: &str) -> Option<(u32, u32, u32)> {
-    let v = v.trim().trim_start_matches(['v', 'V']);
-    let mut partes = v.split(['.', '-', '+']);
-    let maior = partes.next()?.parse().ok()?;
-    let menor = partes.next().unwrap_or("0").parse().ok()?;
-    let correcao = partes.next().unwrap_or("0").parse().ok()?;
-    Some((maior, menor, correcao))
+/// O instalador de uma versão para este sistema, como sai na página do projeto.
+fn nome_do_instalador(tag: &str) -> String {
+    let fim = if cfg!(windows) { ".exe" } else { "-linux-x64" };
+    format!("Instalar-{}-{}{fim}", curto!(), tag.trim_start_matches('v'))
 }
 
-pub fn mais_nova(tag: &str, atual: &str) -> bool {
-    matches!((numeros(tag), numeros(atual)), (Some(a), Some(b)) if a > b)
+fn numeros(v: &str) -> Option<[u32; 3]> {
+    let mut n = v.trim().trim_start_matches('v').split('.').map(|p| p.parse().ok());
+    let r = [n.next()??, n.next()??, n.next()??];
+    n.next().is_none().then_some(r)
 }
 
+/// A versão nova, se houver uma para este sistema.
 pub fn procurar() -> Result<Option<Versao>, String> {
-    Ok(ultima_release()?.filter(|v| mais_nova(&v.tag, versao_atual())))
+    Ok(ultima()?.filter(|v| numeros(&v.tag) > numeros(versao_atual())))
 }
 
-fn ultima_release() -> Result<Option<Versao>, String> {
-    if REPO.is_empty() {
+/// A última versão publicada para este sistema, se não for mais antiga que esta: a que o conserto do motor baixa.
+pub fn ultima() -> Result<Option<Versao>, String> {
+    let corpo = net::baixar_pequeno(VERSOES, &AtomicBool::new(false))?;
+    let corpo = String::from_utf8(corpo).map_err(|_| "resposta inesperada do GTA Hub")?;
+    Ok(mais_nova(&corpo)?.filter(|v| numeros(&v.tag) >= numeros(versao_atual())))
+}
+
+/// A de número maior entre as que servem para este sistema.
+fn mais_nova(corpo: &str) -> Result<Option<Versao>, String> {
+    let lista = json::parse(corpo).map_err(|e| format!("resposta inesperada do GTA Hub: {e}"))?;
+    let versoes = lista.as_array().ok_or("resposta inesperada do GTA Hub")?.iter().map(ler_versao).collect::<Result<Vec<_>, _>>()?;
+    Ok(versoes.into_iter().flatten().max_by_key(|v| numeros(&v.tag)))
+}
+
+fn ler_versao(v: &Value) -> Result<Option<Versao>, String> {
+    let texto = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let tag = texto(v, "tag_name");
+    if numeros(&tag).is_none() {
         return Ok(None);
     }
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let r = net::get(&url, None, true, &mut |_| {})?;
-    match r.status {
-        200 => {}
-        404 => return Ok(None),
-        403 | 429 => return Err("o GitHub pediu para esperar (limite de consultas): tente mais tarde".to_owned()),
-        s => return Err(format!("o GitHub respondeu HTTP {s}")),
-    }
-    let body = std::str::from_utf8(&r.body).map_err(|e| format!("resposta do GitHub inválida: {e}"))?;
-    let v = json::parse(body).map_err(|e| format!("resposta do GitHub inesperada: {e}"))?;
-    let tag = v.get("tag_name").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let nome_raw = v.get("name").and_then(Value::as_str).unwrap_or_default();
-    let mut versao = Versao {
-        nome: if nome_raw.is_empty() { tag.clone() } else { nome_raw.to_owned() },
-        notas: v.get("body").and_then(Value::as_str).unwrap_or_default().to_owned(),
+    let nome = nome_do_instalador(&tag);
+    let anexos = v.get("assets").and_then(Value::as_array).unwrap_or(&[]);
+    let anexo = |n: &str| anexos.iter().find(|a| texto(a, "name") == n);
+    // Uma versão só para o outro sistema, ou sem assinatura, não é oferecida.
+    let (Some(i), Some(a)) = (anexo(&nome), anexo(&format!("{nome}.sig"))) else { return Ok(None) };
+    let versao = Versao {
+        nome: texto(v, "name"),
+        instalador: texto(i, "browser_download_url"),
+        assinatura: texto(a, "browser_download_url"),
+        tamanho: i.get("size").and_then(Value::as_u64).unwrap_or(0),
         tag,
-        ..Versao::default()
     };
-    for a in v.get("assets").and_then(Value::as_array).unwrap_or(&[]) {
-        let nome = a.get("name").and_then(Value::as_str).unwrap_or_default();
-        let url = a.get("browser_download_url").and_then(Value::as_str).unwrap_or_default().to_owned();
-        if versao_do_nome(Path::new(nome)).as_deref() == Some(versao.tag.as_str()) {
-            versao.pacote = Some((url, a.get("size").and_then(Value::as_u64).unwrap_or(0)));
-        } else if let Some(zip) = nome.strip_suffix(".sig")
-            && versao_do_nome(Path::new(zip)).as_deref() == Some(versao.tag.as_str())
-        {
-            versao.assinatura = Some(url);
-        }
+    let nossa = format!("{PAGINA}/releases/download/{}/", versao.tag);
+    if ![&versao.instalador, &versao.assinatura].iter().all(|u| u.starts_with(&nossa)) {
+        return Err("o instalador não vem da página do projeto: nada foi baixado".to_owned());
     }
     Ok(Some(versao))
 }
 
-fn shader_replace_sub_ok(sub: &str) -> bool {
-    if sub.is_empty() || sub.contains('\\') || sub.contains("..") {
-        return false;
-    }
-    let arquivo = sub
-        .strip_prefix("heap-2097152/")
-        .or_else(|| sub.strip_prefix("nvidia-od/"))
-        .unwrap_or(sub);
-    !arquivo.is_empty()
-        && !arquivo.contains('/')
-        && (arquivo.ends_with(".dxil")
-            || arquivo.ends_with(".views")
-            || arquivo.ends_with(".interface")
-            || arquivo.ends_with(".txt"))
-}
-
-fn entry_permitida(nome: &str) -> bool {
-    if matches!(nome, config::NOME_EXE | "engine/larp.exe" | "engine/amd/larp.exe") {
-        return true;
-    }
-    if let Some(sub) = nome
-        .strip_prefix("engine/shader-replace/")
-        .or_else(|| nome.strip_prefix("engine/amd/shader-replace/"))
-    {
-        return shader_replace_sub_ok(sub);
-    }
-    false
-}
-
-fn baixar_conferido(v: &Versao, progresso: &mut dyn FnMut(u64, u64, &str)) -> Result<Vec<(String, Vec<u8>)>, String> {
-    if !configurada() {
-        return Err("as atualizações por pacote estão desativadas nesta versão".to_owned());
-    }
-    let (url, tamanho) = v.pacote.clone().ok_or("a Release não tem o pacote do launcher")?;
-    let url_assinatura = v.assinatura.clone().ok_or("a Release não tem a assinatura do pacote")?;
-    let origem = format!("https://github.com/{REPO}/releases/download/");
-    if !url.starts_with(&origem) || !url_assinatura.starts_with(&origem) {
-        return Err("o pacote não vem das Releases do repositório: nada foi instalado".to_owned());
-    }
-    progresso(0, tamanho, "baixando a assinatura…");
-    let r = net::get(&url_assinatura, None, true, &mut |_| {})?;
-    if r.status != 200 {
-        return Err(format!("assinatura: o GitHub respondeu HTTP {}", r.status));
-    }
-    let assinatura = de_hex(String::from_utf8_lossy(&r.body).trim()).ok_or("assinatura em formato inesperado")?;
-    let texto = format!("baixando a versão {}", v.tag);
-    let r = net::get(&url, None, true, &mut |n| progresso(n, tamanho, &texto))?;
-    if r.status != 200 {
-        return Err(format!("pacote: o GitHub respondeu HTTP {}", r.status));
-    }
-    progresso(tamanho, tamanho, "conferindo a assinatura…");
-    let publica = de_hex(CHAVE_PUBLICA).ok_or("a chave pública embutida é inválida")?;
-    if !verificar(&r.body, &assinatura, &publica) {
-        return Err("a assinatura do pacote não confere: nada foi instalado".to_owned());
-    }
-    Ok(setup::ler_zip(&r.body)?
-        .into_iter()
-        .filter(|(nome, _)| entry_permitida(nome))
-        .collect())
-}
-
-/// Baixa da última Release o motor (`engine/larp.exe` + `engine/shader-replace/*`),
-/// conferido pela assinatura do pacote, e coloca em `destino`.
-pub fn baixar_motor(destino: &Path, progresso: &mut dyn FnMut(u64, u64, &str)) -> Result<String, String> {
-    let v = ultima_release()?.ok_or("ainda não há Release no GitHub")?;
-    let itens = baixar_conferido(&v, progresso)?;
-    let mut trocas: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-    let motor_dir = destino.parent().unwrap_or_else(|| Path::new("."));
-    let motor_amd = destino
-        .parent()
-        .and_then(|d| d.file_name())
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("amd"));
-    let pref_exe = if motor_amd { "engine/amd/larp.exe" } else { "engine/larp.exe" };
-    let pref_sh = if motor_amd { "engine/amd/shader-replace/" } else { "engine/shader-replace/" };
-    let tem_pref = itens.iter().any(|(n, _)| n == pref_exe);
-    let exe_chave = if tem_pref { pref_exe } else { "engine/larp.exe" };
-    let sh_chave = if tem_pref { pref_sh } else { "engine/shader-replace/" };
-    for (nome, dados) in itens {
-        if nome == exe_chave {
-            trocas.push((destino.to_path_buf(), dados));
-        } else if let Some(sub) = nome.strip_prefix(sh_chave) {
-            trocas.push((motor_dir.join("shader-replace").join(sub), dados));
-        }
-    }
-    if !trocas.iter().any(|(p, _)| p == destino) {
-        return Err("o pacote da Release não traz o motor engine/larp.exe".to_owned());
-    }
+/// Baixa, confere e roda o instalador de `v` sobre esta pasta. Devolve o lançador que ficou no lugar.
+pub fn instalar(v: &Versao, jogo: &str, progresso: &mut dyn FnMut(u64, u64, &str), cancelar: &AtomicBool) -> Result<PathBuf, String> {
     if launch::game_running() {
-        return Err("feche o jogo antes de trocar o motor".to_owned());
+        return Err("Feche o jogo antes de atualizar.".to_owned());
     }
-    progresso(1, 1, "pondo o motor LARP no lugar…");
-    trocar(&trocas)?;
-    Ok(v.tag)
+    let chave = chave_publica().ok_or("as atualizações estão desligadas nesta versão")?;
+    let pasta = config::dados_dir().join("atualizacao");
+    std::fs::create_dir_all(&pasta).map_err(|e| format!("não deu para criar {}: {e}", pasta.display()))?;
+    let nome = nome_do_instalador(&v.tag);
+    let arquivo = pasta.join(&nome);
+    progresso(0, v.tamanho, "baixando a assinatura…");
+    let assinatura = net::baixar_pequeno(&v.assinatura, cancelar)?;
+    let texto = format!("baixando a versão {}", v.tag);
+    if std::fs::metadata(&arquivo).map_or(0, |m| m.len()) != v.tamanho {
+        net::baixar_arquivo(&v.instalador, &arquivo, &mut |n| progresso(n, v.tamanho, &texto), cancelar)?;
+    }
+    progresso(v.tamanho, v.tamanho, "conferindo a assinatura…");
+    let dados = std::fs::read(&arquivo).map_err(|e| format!("não deu para ler {}: {e}", arquivo.display()))?;
+    if !confere(&nome, &dados, &String::from_utf8_lossy(&assinatura), &chave) {
+        let _ = std::fs::remove_file(&arquivo);
+        return Err("a assinatura do instalador não confere: nada foi instalado".to_owned());
+    }
+    drop(dados);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&arquivo, std::fs::Permissions::from_mode(0o755));
+    }
+    let destino = config::exe_dir();
+    let mut cmd = Command::new(&arquivo);
+    cmd.args(["--instalar", jogo, "--destino"]).arg(&destino).arg("--sem-atalhos");
+    rodar(&mut cmd, progresso)?;
+    let _ = std::fs::remove_dir_all(&pasta);
+    Ok(destino.join(instalador::NOME))
 }
 
-pub fn instalar(v: &Versao, motor: &Path, progresso: &mut dyn FnMut(u64, u64, &str)) -> Result<PathBuf, String> {
-    let conferidos = baixar_conferido(v, progresso)?;
-    aplicar(conferidos, motor, progresso)
-}
-
-pub fn versao_do_nome(zip: &Path) -> Option<String> {
-    let nome = zip.file_name()?.to_str()?;
-    let versao = nome.strip_prefix(PREFIXO_PACOTE)?.strip_suffix(SUFIXO_PACOTE)?;
-    let partes = versao.split('.').collect::<Vec<_>>();
-    if partes.len() != 3 || partes.iter().any(|n| n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit())) {
-        return None;
-    }
-    numeros(versao).map(|_| format!("v{versao}"))
-}
-
-fn verificar_pacote(zip: &Path, publica: &[u8], atual: &str) -> Result<(String, Vec<u8>), String> {
-    let tag = versao_do_nome(zip).ok_or("o nome do arquivo precisa ser acontese-amd-legacy-vX.Y.Z-win-x64.zip, como sai das Releases")?;
-    if !mais_nova(&tag, atual) {
-        return Err(format!("o pacote é a {tag} e este launcher já é a v{atual}: só instalo versão mais nova. Nada foi instalado"));
-    }
-    let mut sig = zip.as_os_str().to_owned();
-    sig.push(".sig");
-    let sig = PathBuf::from(sig);
-    let texto = std::fs::read_to_string(&sig).map_err(|_| {
-        format!(
-            "falta a assinatura {}: baixe o .zip.sig da mesma Release e ponha ao lado do zip. Nada foi instalado",
-            sig.display()
-        )
-    })?;
-    let assinatura = de_hex(texto.trim()).ok_or("a assinatura (.sig) está em formato inesperado. Nada foi instalado")?;
-    let dados = std::fs::read(zip).map_err(|e| format!("não deu para ler {}: {e}", zip.display()))?;
-    if !verificar(&dados, &assinatura, publica) {
-        return Err("a assinatura NÃO confere com a chave do Acontese AMD Legacy: pacote alterado ou de outra fonte. Nada foi instalado".to_owned());
-    }
-    Ok((tag, dados))
-}
-
-pub fn instalar_de_arquivo(zip: &Path, motor: &Path, progresso: &mut dyn FnMut(u64, u64, &str)) -> Result<(PathBuf, String), String> {
-    if !configurada() {
-        return Err("as atualizações por pacote estão desativadas nesta versão".to_owned());
-    }
-    let publica = de_hex(CHAVE_PUBLICA).ok_or("a chave pública embutida é inválida")?;
-    progresso(0, 1, "conferindo a assinatura…");
-    let (tag, dados) = verificar_pacote(zip, &publica, versao_atual())?;
-    let conferidos: Vec<(String, Vec<u8>)> = setup::ler_zip(&dados)?
-        .into_iter()
-        .filter(|(nome, _)| entry_permitida(nome))
-        .collect();
-    Ok((aplicar(conferidos, motor, progresso)?, tag))
-}
-
-fn aplicar(conferidos: Vec<(String, Vec<u8>)>, motor: &Path, progresso: &mut dyn FnMut(u64, u64, &str)) -> Result<PathBuf, String> {
-    let launcher = std::env::current_exe().map_err(|e| format!("não deu para achar este launcher: {e}"))?;
-    let motor_dir = motor.parent().unwrap_or_else(|| Path::new("."));
-    let motor_amd = motor
-        .parent()
-        .and_then(|d| d.file_name())
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("amd"));
-    let tem_amd_no_zip = motor_amd && conferidos.iter().any(|(n, _)| n == "engine/amd/larp.exe");
-    let exe_chave = if tem_amd_no_zip { "engine/amd/larp.exe" } else { "engine/larp.exe" };
-    let sh_chave = if tem_amd_no_zip { "engine/amd/shader-replace/" } else { "engine/shader-replace/" };
-    let novos: Vec<(PathBuf, Vec<u8>)> = conferidos
-        .into_iter()
-        .filter_map(|(nome, dados)| match nome.as_str() {
-            config::NOME_EXE => Some((launcher.clone(), dados)),
-            n if n == exe_chave && !motor.as_os_str().is_empty() => Some((motor.to_path_buf(), dados)),
-            other if !motor.as_os_str().is_empty() => other
-                .strip_prefix(sh_chave)
-                .map(|sub| (motor_dir.join("shader-replace").join(sub), dados)),
-            _ => None,
-        })
-        .collect();
-    if !novos.iter().any(|(p, _)| *p == launcher) {
-        return Err("o pacote não traz o launcher".to_owned());
-    }
-    if novos.iter().any(|(p, dados)| p == motor && std::fs::read(p).ok().as_ref() != Some(dados)) && launch::game_running() {
-        return Err("feche o jogo antes de atualizar".to_owned());
-    }
-    progresso(1, 1, "trocando os arquivos…");
-    trocar(&novos)?;
-    Ok(launcher)
-}
-
-fn velho(p: &Path) -> PathBuf {
-    let mut s = p.as_os_str().to_owned();
-    s.push(".velho");
-    PathBuf::from(s)
-}
-
-fn trocar(novos: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
-    let desfazer = |feitos: &[&PathBuf]| {
-        for d in feitos {
-            let _ = std::fs::remove_file(d);
-            let _ = std::fs::rename(velho(d), d);
+/// Roda o instalador sem janela; ele conta as etapas e o erro, se houver, na saída de erros
+/// ([`instalador::pela_linha_de_comando`]).
+fn rodar(cmd: &mut Command, progresso: &mut dyn FnMut(u64, u64, &str)) -> Result<(), String> {
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut filho = sistema::sem_janela(cmd).spawn().map_err(|e| format!("o instalador não abriu: {e}"))?;
+    let mut ultima = String::new();
+    for linha in filho.stderr.take().into_iter().flat_map(|e| BufReader::new(e).lines()).map_while(Result::ok) {
+        if let Some(etapa) = linha.strip_prefix("  ") {
+            progresso(0, 0, etapa);
+        } else if !linha.trim().is_empty() {
+            ultima = linha;
         }
+    }
+    match filho.wait() {
+        Ok(s) if s.success() => Ok(()),
+        _ => Err(ultima.strip_prefix("ERRO: ").unwrap_or(&ultima).to_owned()),
+    }
+}
+
+/// O que um instalador aberto por cima deste deixou: um programa aberto muda de nome em vez de ser trocado.
+pub fn limpar_restos() {
+    let velho = |p: PathBuf| {
+        let mut s = p.into_os_string();
+        s.push(".velho");
+        let _ = std::fs::remove_file(s);
     };
-    let mut feitos: Vec<&PathBuf> = Vec::new();
-    for (destino, dados) in novos {
-        if std::fs::read(destino).is_ok_and(|atual| atual == *dados) {
-            continue;
-        }
-        let antigo = velho(destino);
-        let _ = std::fs::remove_file(&antigo);
-        if let Some(p) = destino.parent() {
-            let _ = std::fs::create_dir_all(p);
-        }
-        let tinha = destino.exists();
-        if tinha && let Err(e) = std::fs::rename(destino, &antigo) {
-            desfazer(&feitos);
-            return Err(format!("não deu para trocar {}: {e}", destino.display()));
-        }
-        if let Err(e) = std::fs::write(destino, dados) {
-            if tinha {
-                let _ = std::fs::rename(&antigo, destino);
-            }
-            desfazer(&feitos);
-            return Err(format!("não deu para gravar {}: {e}", destino.display()));
-        }
-        feitos.push(destino);
-    }
-    Ok(())
+    velho(config::exe_dir().join(instalador::NOME));
+    velho(config::Launcher::engine_amd_padrao());
 }
 
-pub fn limpar_restos(motor: &Path) {
-    let pasta = config::exe_dir();
-    let mut usados: Vec<PathBuf> = vec![
-        pasta.join(config::NOME_EXE),
-        pasta.join("engine").join("larp.exe"),
-    ];
-    usados.extend(std::env::current_exe().ok());
-    if !motor.as_os_str().is_empty() {
-        usados.push(motor.to_path_buf());
-    }
-    for p in usados {
-        let _ = std::fs::remove_file(velho(&p));
-    }
+// ------------------------------------------------------------------ assinatura
+
+/// O que é assinado: de quem é, o nome e o conteúdo.
+fn resumo(nome: &str, dados: &[u8]) -> Sha256 {
+    Sha256::new().chain_update("Acontese AMD Legacy\n").chain_update(nome).chain_update("\n").chain_update(dados)
 }
 
-pub fn para_hex(dados: &[u8]) -> String {
+fn confere(nome: &str, dados: &[u8], assinatura: &str, chave: &VerifyingKey) -> bool {
+    de_hex(assinatura)
+        .and_then(|a| Signature::from_slice(&a).ok())
+        .is_some_and(|a| chave.verify_digest(resumo(nome, dados), &a).is_ok())
+}
+
+/// `--gerar-chave <pasta>`: cria o par de chaves de quem publica. Nunca escreve por cima de uma chave.
+pub fn gerar_chave(pasta: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let (privada, publica) = (pasta.join("acontese-chave-privada.txt"), pasta.join("chave_publica.txt"));
+    std::fs::create_dir_all(pasta).map_err(|e| format!("não deu para criar {}: {e}", pasta.display()))?;
+    let chave = SigningKey::random(&mut p256::elliptic_curve::rand_core::OsRng);
+    let mut novo = std::fs::OpenOptions::new();
+    novo.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut novo, 0o600);
+    let mut arquivo = novo.open(&privada).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => format!("já existe {}: não escrevo por cima de uma chave", privada.display()),
+        _ => format!("não deu para gravar a chave privada: {e}"),
+    })?;
+    std::io::Write::write_all(&mut arquivo, para_hex(&chave.to_bytes()).as_bytes()).map_err(|e| format!("não deu para gravar a chave privada: {e}"))?;
+    let ponto = chave.verifying_key().to_encoded_point(false);
+    std::fs::write(&publica, para_hex(ponto.as_bytes())).map_err(|e| format!("não deu para gravar a chave pública: {e}"))?;
+    Ok((privada, publica))
+}
+
+/// `--assinar <instalador> <chave privada>`: grava `<instalador>.sig` e confere com a chave pública deste lançador.
+pub fn assinar(arquivo: &Path, chave: &Path) -> Result<PathBuf, String> {
+    let nome = arquivo.file_name().and_then(|n| n.to_str()).ok_or("nome de arquivo inválido")?;
+    let dados = std::fs::read(arquivo).map_err(|e| format!("não deu para ler {}: {e}", arquivo.display()))?;
+    let texto = std::fs::read_to_string(chave).map_err(|e| format!("não deu para ler a chave privada: {e}"))?;
+    let chave = de_hex(&texto).and_then(|b| SigningKey::from_slice(&b).ok()).ok_or("a chave privada é inválida")?;
+    let assinatura: Signature = chave.sign_digest(resumo(nome, &dados));
+    let assinatura = para_hex(&assinatura.to_bytes());
+    if !chave_publica().is_some_and(|p| confere(nome, &dados, &assinatura, &p)) {
+        return Err("esta chave privada não é a do lançador: ninguém conseguiria instalar".to_owned());
+    }
+    let mut saida = arquivo.as_os_str().to_owned();
+    saida.push(".sig");
+    let saida = PathBuf::from(saida);
+    std::fs::write(&saida, assinatura).map_err(|e| format!("não deu para gravar {}: {e}", saida.display()))?;
+    Ok(saida)
+}
+
+pub fn sha256_hex(dados: &[u8]) -> String {
+    para_hex(&Sha256::digest(dados))
+}
+
+fn para_hex(dados: &[u8]) -> String {
     dados.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn de_hex(s: &str) -> Option<Vec<u8>> {
+fn de_hex(s: &str) -> Option<Vec<u8>> {
     let s = s.trim();
     if s.is_empty() || !s.len().is_multiple_of(2) {
         return None;
@@ -345,285 +242,89 @@ pub fn de_hex(s: &str) -> Option<Vec<u8>> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
 }
 
-pub(crate) fn sha256_bytes(dados: &[u8]) -> Result<[u8; 32], String> {
-    cng::sha256(dados)
-}
-
-pub fn verificar(dados: &[u8], assinatura: &[u8], publica: &[u8]) -> bool {
-    cng::sha256(dados).is_ok_and(|h| cng::verificar(publica, &h, assinatura))
-}
-
-pub fn gerar_chave(pasta: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let privada = pasta.join("acontese-chave-privada.bin");
-    let publica = pasta.join("acontese-chave-publica.txt");
-    if privada.exists() {
-        return Err(format!("já existe {}: não sobrescrevo uma chave", privada.display()));
-    }
-    let (bloco_privado, bloco_publico) = cng::gerar()?;
-    std::fs::create_dir_all(pasta).map_err(|e| format!("não deu para criar {}: {e}", pasta.display()))?;
-    std::fs::write(&privada, bloco_privado).map_err(|e| format!("não deu para gravar a chave privada: {e}"))?;
-    std::fs::write(&publica, para_hex(&bloco_publico)).map_err(|e| format!("não deu para gravar a chave pública: {e}"))?;
-    Ok((privada, publica))
-}
-
-pub fn conferir_pacote(zip: &Path) -> Result<(), String> {
-    let publica = de_hex(CHAVE_PUBLICA).ok_or("este launcher não tem chave pública")?;
-    let dados = std::fs::read(zip).map_err(|e| format!("não deu para ler {}: {e}", zip.display()))?;
-    let mut sig = zip.as_os_str().to_owned();
-    sig.push(".sig");
-    let texto = std::fs::read_to_string(&sig).map_err(|e| format!("não deu para ler a assinatura: {e}"))?;
-    let assinatura = de_hex(texto.trim()).ok_or("assinatura em formato inesperado")?;
-    if verificar(&dados, &assinatura, &publica) {
-        Ok(())
-    } else {
-        Err("a assinatura NÃO confere com a chave pública deste launcher".to_owned())
-    }
-}
-
-pub fn assinar_pacote(zip: &Path, chave: &Path) -> Result<PathBuf, String> {
-    let dados = std::fs::read(zip).map_err(|e| format!("não deu para ler {}: {e}", zip.display()))?;
-    let privada = std::fs::read(chave).map_err(|e| format!("não deu para ler a chave privada: {e}"))?;
-    let assinatura = cng::assinar(&privada, &cng::sha256(&dados)?)?;
-    let mut saida = zip.as_os_str().to_owned();
-    saida.push(".sig");
-    let saida = PathBuf::from(saida);
-    std::fs::write(&saida, para_hex(&assinatura)).map_err(|e| format!("não deu para gravar {}: {e}", saida.display()))?;
-    Ok(saida)
-}
-
-/// No Linux o lançador só calcula SHA-256; pacotes assinados são assunto do Windows.
-#[cfg(not(windows))]
-mod cng {
-    const SO_WINDOWS: &str = "a assinatura de pacotes só existe no Windows";
-
-    pub fn sha256(dados: &[u8]) -> Result<[u8; 32], String> {
-        use sha2::Digest;
-        Ok(sha2::Sha256::digest(dados).into())
-    }
-    pub fn gerar() -> Result<(Vec<u8>, Vec<u8>), String> {
-        Err(SO_WINDOWS.to_owned())
-    }
-    pub fn assinar(_privada: &[u8], _hash: &[u8; 32]) -> Result<Vec<u8>, String> {
-        Err(SO_WINDOWS.to_owned())
-    }
-    pub fn publica_valida(_publica: &[u8]) -> bool {
-        false
-    }
-    pub fn verificar(_publica: &[u8], _hash: &[u8; 32], _assinatura: &[u8]) -> bool {
-        false
-    }
-}
-
-#[cfg(windows)]
-mod cng {
-    use windows_sys::Win32::Security::Cryptography::{
-        BCRYPT_ALG_HANDLE, BCRYPT_ECCPRIVATE_BLOB, BCRYPT_ECCPUBLIC_BLOB, BCRYPT_ECDSA_P256_ALGORITHM, BCRYPT_KEY_HANDLE,
-        BCRYPT_SHA256_ALGORITHM, BCryptCloseAlgorithmProvider, BCryptDestroyKey, BCryptExportKey, BCryptFinalizeKeyPair,
-        BCryptGenerateKeyPair, BCryptHash, BCryptImportKeyPair, BCryptOpenAlgorithmProvider, BCryptSignHash,
-        BCryptVerifySignature,
-    };
-    use windows_sys::core::PCWSTR;
-
-    struct Alg(BCRYPT_ALG_HANDLE);
-    impl Drop for Alg {
-        fn drop(&mut self) {
-            // SAFETY: handle aberto por `abrir`, fechado uma vez.
-            unsafe { BCryptCloseAlgorithmProvider(self.0, 0) };
-        }
-    }
-
-    struct Chave(BCRYPT_KEY_HANDLE);
-    impl Drop for Chave {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: handle de chave da CNG, destruído uma vez.
-                unsafe { BCryptDestroyKey(self.0) };
-            }
-        }
-    }
-
-    fn ok(status: i32, o_que: &str) -> Result<(), String> {
-        if status >= 0 { Ok(()) } else { Err(format!("{o_que}: NTSTATUS 0x{:08X}", status as u32)) }
-    }
-
-    fn abrir(algoritmo: PCWSTR) -> Result<Alg, String> {
-        let mut h: BCRYPT_ALG_HANDLE = std::ptr::null_mut();
-        // SAFETY: nome do algoritmo constante da CNG.
-        ok(unsafe { BCryptOpenAlgorithmProvider(&mut h, algoritmo, std::ptr::null(), 0) }, "BCryptOpenAlgorithmProvider")?;
-        Ok(Alg(h))
-    }
-
-    pub fn sha256(dados: &[u8]) -> Result<[u8; 32], String> {
-        let alg = abrir(BCRYPT_SHA256_ALGORITHM)?;
-        let mut saida = [0u8; 32];
-        // SAFETY: entrada e saída válidas.
-        ok(
-            unsafe { BCryptHash(alg.0, std::ptr::null(), 0, dados.as_ptr(), dados.len() as u32, saida.as_mut_ptr(), 32) },
-            "BCryptHash",
-        )?;
-        Ok(saida)
-    }
-
-    fn exportar(chave: &Chave, tipo: PCWSTR) -> Result<Vec<u8>, String> {
-        let mut n = 0u32;
-        // SAFETY: tamanho depois exportação.
-        unsafe {
-            ok(BCryptExportKey(chave.0, std::ptr::null_mut(), tipo, std::ptr::null_mut(), 0, &mut n, 0), "BCryptExportKey")?;
-            let mut bloco = vec![0u8; n as usize];
-            ok(BCryptExportKey(chave.0, std::ptr::null_mut(), tipo, bloco.as_mut_ptr(), n, &mut n, 0), "BCryptExportKey")?;
-            bloco.truncate(n as usize);
-            Ok(bloco)
-        }
-    }
-
-    fn importar(bloco: &[u8], tipo: PCWSTR) -> Result<Chave, String> {
-        let alg = abrir(BCRYPT_ECDSA_P256_ALGORITHM)?;
-        let mut chave = Chave(std::ptr::null_mut());
-        // SAFETY: bloco lido apenas no tamanho informado.
-        ok(
-            unsafe {
-                BCryptImportKeyPair(alg.0, std::ptr::null_mut(), tipo, &mut chave.0, bloco.as_ptr(), bloco.len() as u32, 0)
-            },
-            "BCryptImportKeyPair",
-        )?;
-        Ok(chave)
-    }
-
-    pub fn gerar() -> Result<(Vec<u8>, Vec<u8>), String> {
-        let alg = abrir(BCRYPT_ECDSA_P256_ALGORITHM)?;
-        let mut chave = Chave(std::ptr::null_mut());
-        // SAFETY: par gerado no handle nosso.
-        unsafe {
-            ok(BCryptGenerateKeyPair(alg.0, &mut chave.0, 256, 0), "BCryptGenerateKeyPair")?;
-            ok(BCryptFinalizeKeyPair(chave.0, 0), "BCryptFinalizeKeyPair")?;
-        }
-        Ok((exportar(&chave, BCRYPT_ECCPRIVATE_BLOB)?, exportar(&chave, BCRYPT_ECCPUBLIC_BLOB)?))
-    }
-
-    pub fn assinar(privada: &[u8], hash: &[u8; 32]) -> Result<Vec<u8>, String> {
-        let chave = importar(privada, BCRYPT_ECCPRIVATE_BLOB)?;
-        let mut n = 0u32;
-        // SAFETY: tamanho depois assinatura.
-        unsafe {
-            ok(BCryptSignHash(chave.0, std::ptr::null(), hash.as_ptr(), 32, std::ptr::null_mut(), 0, &mut n, 0), "BCryptSignHash")?;
-            let mut assinatura = vec![0u8; n as usize];
-            ok(BCryptSignHash(chave.0, std::ptr::null(), hash.as_ptr(), 32, assinatura.as_mut_ptr(), n, &mut n, 0), "BCryptSignHash")?;
-            assinatura.truncate(n as usize);
-            Ok(assinatura)
-        }
-    }
-
-    pub fn publica_valida(publica: &[u8]) -> bool {
-        importar(publica, BCRYPT_ECCPUBLIC_BLOB).is_ok()
-    }
-
-    pub fn verificar(publica: &[u8], hash: &[u8; 32], assinatura: &[u8]) -> bool {
-        let Ok(chave) = importar(publica, BCRYPT_ECCPUBLIC_BLOB) else { return false };
-        // SAFETY: hash e assinatura lidos apenas nos tamanhos informados.
-        unsafe {
-            BCryptVerifySignature(chave.0, std::ptr::null(), hash.as_ptr(), 32, assinatura.as_ptr(), assinatura.len() as u32, 0) == 0
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        CHAVE_PUBLICA, REPO, assinar_pacote, cng, configurada, de_hex, ultima_release, entry_permitida, gerar_chave, mais_nova, para_hex, trocar, velho,
-        verificar, verificar_pacote, versao_do_nome,
-    };
+    use super::*;
 
     #[test]
-    fn allowlist_de_arquivos_do_pacote() {
-        assert!(entry_permitida("AconteseAMDLegacy.exe"));
-        assert!(entry_permitida("engine/larp.exe"));
-        assert!(entry_permitida("engine/amd/larp.exe"));
-        assert!(entry_permitida("engine/shader-replace/substituto-sintetico.compute.dxil"));
-        assert!(entry_permitida("engine/shader-replace/substituto-sintetico.compute.views"));
-        assert!(entry_permitida("engine/shader-replace/substituto-sintetico.compute.interface"));
-        assert!(entry_permitida("engine/shader-replace/heap-2097152/substituto-sintetico.compute.dxil"));
-        assert!(entry_permitida("engine/shader-replace/nvidia-od/substituto-sintetico.compute.dxil"));
-        assert!(entry_permitida("engine/amd/shader-replace/substituto-sintetico.compute.dxil"));
-        assert!(!entry_permitida("engine/shader-replace/outra-pasta/substituto-sintetico.compute.dxil"));
-        assert!(!entry_permitida("engine/shader-replace/heap-2097152/../evil.dxil"));
-        assert!(!entry_permitida("engine/shader-replace/../evil.dxil"));
-        assert!(!entry_permitida("engine/victory.exe"));
-        assert!(!entry_permitida("outro.dll"));
+    fn versoes_pelo_numero() {
+        assert!(numeros("v0.10.0") > numeros("0.9.9"));
+        assert_eq!(numeros("v0.6.0"), Some([0, 6, 0]));
+        assert!(["", "v1", "v1.2", "v1.2.3.4", "v1.2.x", "teste"].iter().all(|v| numeros(v).is_none()));
+        assert!(numeros(versao_atual()).is_some());
     }
 
     #[test]
-    fn trocar_nao_mexe_no_que_e_igual() {
-        let p = std::env::temp_dir().join(format!("acontese-trocar-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).unwrap();
-        let (igual, outro) = (p.join("larp.exe"), p.join("engine").join("outro.exe"));
-        std::fs::write(&igual, b"MZ motor").unwrap();
-        let antes = std::fs::metadata(&igual).unwrap().modified().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        trocar(&[(igual.clone(), b"MZ motor".to_vec()), (outro.clone(), b"MZ novo".to_vec())]).unwrap();
-        assert_eq!(std::fs::metadata(&igual).unwrap().modified().unwrap(), antes);
-        assert!(!velho(&igual).exists());
-        assert_eq!(std::fs::read(&outro).unwrap(), b"MZ novo");
-        trocar(&[(outro.clone(), b"MZ mais novo".to_vec())]).unwrap();
-        assert_eq!(std::fs::read(velho(&outro)).unwrap(), b"MZ novo");
-        assert_eq!(std::fs::read(&outro).unwrap(), b"MZ mais novo");
-        let _ = std::fs::remove_dir_all(&p);
+    fn le_a_versao_da_pagina() {
+        let nome = nome_do_instalador("v9.1.0");
+        let release = |anexos: &[(&str, &str)]| {
+            let a: Vec<String> = anexos.iter().map(|(n, u)| format!(r#"{{"name":"{n}","size":7,"browser_download_url":"{u}"}}"#)).collect();
+            mais_nova(&format!(r#"[{{"tag_name":"v9.1.0","name":"Nova","assets":[{}]}}]"#, a.join(",")))
+        };
+        let url = |n: &str| format!("{PAGINA}/releases/download/v9.1.0/{n}");
+        let sig = format!("{nome}.sig");
+        let v = release(&[("SHA256.txt", "x"), (&nome, &url(&nome)), (&sig, &url(&sig))]).unwrap().unwrap();
+        assert_eq!((v.tag.as_str(), v.nome.as_str(), v.tamanho), ("v9.1.0", "Nova", 7));
+        assert_eq!((v.instalador, v.assinatura), (url(&nome), url(&sig)));
+        // Sem assinatura, ou só para o outro sistema: não é oferecida. De outro lugar: recusada.
+        assert_eq!(release(&[(&nome, &url(&nome))]), Ok(None));
+        assert_eq!(release(&[]), Ok(None));
+        assert!(release(&[(&nome, "https://exemplo.com/x"), (&sig, &url(&sig))]).is_err());
+        assert!(mais_nova("<html>").is_err());
+        assert!(mais_nova(r#"{"message":"não achei"}"#).is_err());
+        assert_eq!(mais_nova(r#"[{"tag_name":"teste"}]"#), Ok(None));
+        // Vale o número, não a ordem; a mais nova sem instalador para este sistema não esconde a anterior.
+        let uma = |tag: &str| {
+            let n = nome_do_instalador(tag);
+            let a = [n.clone(), format!("{n}.sig")].map(|n| format!(r#"{{"name":"{n}","size":7,"browser_download_url":"{PAGINA}/releases/download/{tag}/{n}"}}"#));
+            format!(r#"{{"tag_name":"{tag}","prerelease":true,"assets":[{}]}}"#, a.join(","))
+        };
+        let lista = format!(r#"[{},{},{{"tag_name":"v9.11.0","assets":[]}}]"#, uma("v9.2.0"), uma("v9.10.0"));
+        assert_eq!(mais_nova(&lista).unwrap().unwrap().tag, "v9.10.0");
     }
 
     #[test]
-    fn versao_pelo_nome_do_zip() {
-        let v = |n: &str| versao_do_nome(std::path::Path::new(n));
-        assert_eq!(v("acontese-amd-legacy-v1.1.0-win-x64.zip").as_deref(), Some("v1.1.0"));
-        assert_eq!(v("acontese-amd-legacy-v0.10.0-win-x64-uso-interno.zip"), None);
-        assert_eq!(v("AconteseNvidia.zip"), None);
-    }
-
-    #[test]
-    #[cfg_attr(not(windows), ignore = "a assinatura de pacotes só existe no Windows")]
-    fn pacote_manual_exige_versao_nova_e_assinatura() {
-        let pasta = std::env::temp_dir().join(format!("acontese-manual-{}", std::process::id()));
+    fn assinatura_vale_para_o_nome_e_o_conteudo() {
+        let pasta = std::env::temp_dir().join(format!("acontese-chave-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&pasta);
         let (privada, publica) = gerar_chave(&pasta).unwrap();
-        let publica = de_hex(&std::fs::read_to_string(publica).unwrap()).unwrap();
-        let zip = pasta.join("acontese-amd-legacy-v9.9.9-win-x64.zip");
-        std::fs::write(&zip, b"pacote de teste").unwrap();
-        let erro = |r: Result<(String, Vec<u8>), String>| r.unwrap_err();
-        assert!(erro(verificar_pacote(&zip, &publica, "1.1.0")).contains("falta a assinatura"));
-        let sig = assinar_pacote(&zip, &privada).unwrap();
-        let (tag, dados) = verificar_pacote(&zip, &publica, "1.1.0").unwrap();
-        assert_eq!((tag.as_str(), dados.as_slice()), ("v9.9.9", b"pacote de teste".as_slice()));
-        assert!(erro(verificar_pacote(&zip, &publica, "9.9.9")).contains("só instalo versão mais nova"));
-        std::fs::write(&zip, b"pacote ALTERADO").unwrap();
-        assert!(erro(verificar_pacote(&zip, &publica, "1.1.0")).contains("NÃO confere"));
-        let _ = sig;
-        let _ = std::fs::remove_dir_all(&pasta);
+        assert!(gerar_chave(&pasta).unwrap_err().contains("já existe"));
+        let ler = |p: &Path| de_hex(&std::fs::read_to_string(p).unwrap()).unwrap();
+        let privada = SigningKey::from_slice(&ler(&privada)).unwrap();
+        let publica = VerifyingKey::from_sec1_bytes(&ler(&publica)).unwrap();
+        let a: Signature = privada.sign_digest(resumo("a.exe", b"dados"));
+        let a = para_hex(&a.to_bytes());
+        assert!(confere("a.exe", b"dados", &format!("{a}\n"), &publica));
+        assert!(!confere("b.exe", b"dados", &a, &publica));
+        assert!(!confere("a.exe", b"dadoz", &a, &publica));
+        assert!(!confere("a.exe", b"dados", "zz", &publica));
+        let outra = SigningKey::random(&mut p256::elliptic_curve::rand_core::OsRng);
+        assert!(!confere("a.exe", b"dados", &a, outra.verifying_key()));
+        std::fs::remove_dir_all(pasta).unwrap();
     }
 
-    /// Acontese AMD Legacy: sem repositório e sem chave, o atualizador fica desligado e não aceita pacote nenhum.
+    /// Um roteiro no lugar do instalador: as etapas aparecem e o erro volta inteiro.
+    #[cfg(unix)]
     #[test]
-    fn atualizador_desligado() {
-        assert!(REPO.is_empty());
-        assert!(de_hex(CHAVE_PUBLICA).is_none());
-        assert!(!configurada());
-        assert_eq!(ultima_release(), Ok(None));
+    fn o_instalador_conta_as_etapas_e_o_erro() {
+        let roda = |texto: &str| {
+            let mut etapas = Vec::new();
+            let r = rodar(Command::new("sh").args(["-c", texto]), &mut |_, _, t| etapas.push(t.to_owned()));
+            (r, etapas)
+        };
+        assert_eq!(roda("echo '  copiando' >&2; echo 'instalado em x' >&2"), (Ok(()), vec!["copiando".to_owned()]));
+        assert_eq!(roda("echo 'ERRO: O disco encheu.' >&2; exit 1").0, Err("O disco encheu.".to_owned()));
     }
 
+    /// Pergunta à página de verdade: `cargo test -- --ignored`.
     #[test]
-    fn versoes_e_hex() {
-        assert!(mais_nova("v1.1.0", "1.0.1"));
-        assert!(!mais_nova("v1.1.0", "1.1.0"));
-        assert_eq!(para_hex(&[0x00, 0xab, 0xff]), "00abff");
-        assert_eq!(de_hex("00abff"), Some(vec![0x00, 0xab, 0xff]));
-    }
-
-    #[test]
-    #[cfg_attr(not(windows), ignore = "a assinatura de pacotes só existe no Windows")]
-    fn assinatura_da_cng() {
-        let (privada, publica) = cng::gerar().unwrap();
-        let (_, outra) = cng::gerar().unwrap();
-        let pacote = b"Acontese AMD Legacy v1.1.0".to_vec();
-        let assinatura = cng::assinar(&privada, &cng::sha256(&pacote).unwrap()).unwrap();
-        assert!(verificar(&pacote, &assinatura, &publica));
-        assert!(!verificar(&pacote, &assinatura, &outra));
+    #[ignore = "usa a internet"]
+    fn pergunta_ao_gta_hub() {
+        let corpo = net::baixar_pequeno(VERSOES, &AtomicBool::new(false)).unwrap();
+        let v = json::parse(std::str::from_utf8(&corpo).unwrap()).unwrap();
+        let tags: Vec<_> = v.as_array().unwrap().iter().filter_map(|v| v.get("tag_name")?.as_str()).collect();
+        println!("{tags:?}");
+        assert!(tags.iter().any(|t| numeros(t).is_some()));
+        println!("{:?}", procurar().unwrap());
     }
 }

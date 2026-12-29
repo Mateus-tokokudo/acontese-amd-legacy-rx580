@@ -16,6 +16,8 @@ use super::{Acao, Alvo, Campo, Estado, Pagina, opcoes, projeto};
 
 #[path = "pagina_saves.rs"]
 mod pagina_saves;
+#[path = "pagina_mods.rs"]
+mod pagina_mods;
 #[path = "correcoes.rs"]
 mod correcoes;
 pub use correcoes::{Exame, examinar};
@@ -43,6 +45,7 @@ pub fn desenhar(gfx: &Gfx, janela: Ret, area: Ret, est: &mut Estado, alvos: &mut
         Pagina::Controles => ("CONTROLES", "Teclado e mouse, controle e DualSense.", &["Geral", "Teclado e mouse", "DualSense"]),
 
         Pagina::Saves => ("SAVES", "As suas partidas: traga as de outro port, use um save pronto ou volte para um backup.", &[]),
+        Pagina::Mods => ("MODS", "Carros, mod menu e outros mods. Tudo começa desligado.", &["Carros", "Mods"]),
         Pagina::Telemetria => ("DESEMPENHO", "FPS, memória e avisos da partida, em tempo real.", &[]),
         #[cfg(windows)]
         Pagina::Correcoes => (
@@ -55,7 +58,7 @@ pub fn desenhar(gfx: &Gfx, janela: Ret, area: Ret, est: &mut Estado, alvos: &mut
         Pagina::Sistema => (
             "CONFIGURAÇÕES",
             "Pastas, atualizações, aparência, opções avançadas, novidades e créditos.",
-            &["Pastas", "Atualizações", "Aparência", "Mods e avançado", "Changelog", "Sobre"],
+            &["Pastas", "Atualizações", "Aparência", "Avançado", "Changelog", "Sobre"],
         ),
         Pagina::Inicio => ("", "", &[]),
     };
@@ -85,6 +88,7 @@ pub fn desenhar(gfx: &Gfx, janela: Ret, area: Ret, est: &mut Estado, alvos: &mut
             Pagina::Controles => controles(&mut l),
 
             Pagina::Saves => pagina_saves::pagina(&mut l),
+            Pagina::Mods => pagina_mods::pagina(&mut l),
             Pagina::Telemetria => desempenho(&mut l),
             Pagina::Correcoes => correcoes::pagina(&mut l),
             Pagina::Sistema => configuracoes(&mut l),
@@ -251,13 +255,15 @@ const SUB_CHANGELOG: u8 = 4;
 /// A sub-aba de Configurações com a licença e os créditos.
 const SUB_SOBRE: u8 = 5;
 /// A altura do painel de perfis.
-const PERFIL_H: f32 = 200.0;
+const PERFIL_H: f32 = 200.0 + 2.0 * ESCOLHA_H;
+/// Cada escolha embaixo dos modos (upscaling e geração de quadros).
+const ESCOLHA_H: f32 = 44.0;
 /// O espaço entre os painéis da grade do Início.
 const VAO: f32 = 12.0;
 /// Abaixo desta largura útil a grade do Início vira uma coluna só (e a tela rola).
 const LARGURA_DUAS_COLUNAS: f32 = 820.0;
 /// A altura mínima da grade em duas colunas (abaixo disso a tela rola).
-const GRADE_MIN: f32 = 420.0;
+const GRADE_MIN: f32 = 420.0 + 2.0 * ESCOLHA_H;
 
 /// A identidade visual de um modo: ícone, cor e a pílula (a curta vale nos cartões estreitos; a do recomendado brilha).
 struct VisualPerfil {
@@ -270,7 +276,7 @@ struct VisualPerfil {
 
 fn visual_perfil(p: Perfil) -> VisualPerfil {
     match p {
-        Perfil::Desempenho => VisualPerfil { icone: ic::RAIO, cor: theme::VERDE, pilula: "Mais FPS", curta: "FPS", degrade: "modo_desempenho" },
+        Perfil::Desempenho => VisualPerfil { icone: ic::RAIO, cor: theme::VERDE, pilula: "Corta quase tudo", curta: "Corta tudo", degrade: "modo_desempenho" },
         Perfil::Balanceado | Perfil::Custom => {
             VisualPerfil { icone: ic::VELOCIMETRO, cor: theme::LARANJA, pilula: "Recomendado", curta: "Ideal", degrade: "modo_balanceado" }
         }
@@ -289,7 +295,7 @@ fn situacao(est: &Estado) -> (NivelSaude, &'static str, &'static str) {
         return (NivelSaude::Erro, "Escolha a pasta do jogo", "Selecione a pasta da instalação do jogo para começar.");
     }
     if !f.motor_ok {
-        return (NivelSaude::Erro, "Falta o motor do jogo", "Rode o instalador de novo, ou aponte o larp.exe.");
+        return (NivelSaude::Erro, "Falta o motor do jogo", "Rode o instalador de novo, ou aponte o arquivo do motor.");
     }
     #[cfg(not(windows))]
     if est.exame.as_ref().is_some_and(|e| e.proton != crate::proton::Estado::Pronto) {
@@ -409,9 +415,9 @@ fn heroi(gfx: &Gfx, x: f32, w: f32, y: f32, est: &Estado, alvos: &mut Vec<Alvo>)
         let fg = if cfg.frame_generation == "off" {
             "sem Frame Gen".to_owned()
         } else {
-            format!("Frame Gen {}", opcoes::rotulo_atual(cfg, "frame_generation"))
+            format!("{} {}", opcoes::rotulo_atual(cfg, "frame_generator"), opcoes::rotulo_atual(cfg, "frame_generation"))
         };
-        let up = if cfg.upscaler == "off" { "Sem upscaler".to_owned() } else { rot("upscaler", "Upscaler padrão") };
+        let up = if cfg.upscaler == "off" { "Sem upscaler".to_owned() } else { rot("imagem", "Upscaler padrão") };
         let l1 = format!("{} · {}", rot("resolution", "Resolução padrão"), rot("frame_rate", "FPS padrão"));
         let l2 = format!("{up} · {fg}");
         gfx.linha(rx - 10.0, by + 10.0, rx - 10.0, by + 42.0, theme::BORDA_FORTE, 1.0);
@@ -488,11 +494,59 @@ fn painel_perfil(gfx: &Gfx, janela: Ret, c: Ret, est: &Estado, alvos: &mut Vec<A
     }
     let cartoes = Ret::new(c.x + 16.0, c.y + 46.0, c.w - 32.0, 104.0);
     cartoes_perfil(gfx, est, alvos, cartoes);
+    let e = Ret::new(cartoes.x, cartoes.baixo() + 6.0, cartoes.w, ESCOLHA_H - 2.0);
+    escolha(gfx, est, alvos, e, "Upscaling", "imagem");
+    escolha(gfx, est, alvos, Ret::new(e.x, e.y + ESCOLHA_H, e.w, e.h), "Geração de quadros", "quadros");
     let desc = ativo.map_or(Perfil::Custom.descricao(), Perfil::descricao);
-    let dy = cartoes.baixo() + 10.0;
+    let dy = cartoes.baixo() + 8.0 + 2.0 * ESCOLHA_H;
     let caixa = Ret::new(c.x + 18.0, dy, c.w - 36.0, (c.baixo() - dy - 6.0).max(16.0));
     gfx.recortar(caixa);
     gfx.paragrafo(desc, Estilo::Pequeno, caixa, theme::TEXTO_SUAVE);
+    gfx.soltar();
+}
+
+/// Uma escolha embaixo dos modos: o nome, a explicação do que está escolhido e os botões (o seletor, se não couberem).
+/// O XeSS só aparece com os arquivos dele ao lado do motor.
+fn escolha(gfx: &Gfx, est: &Estado, alvos: &mut Vec<Alvo>, r: Ret, titulo: &str, chave: &'static str) {
+    let valor = opcoes::atual(&est.cfg, chave);
+    let lista: Vec<&'static str> = opcoes::lista(chave).iter().copied().filter(|v| *v != "xess" || valor == "xess" || est.foto.xess).collect();
+    let rotulos: Vec<String> = lista.iter().map(|v| opcoes::rotulo(chave, v)).collect();
+    let explica = match (chave, valor.as_str()) {
+        ("imagem", "dittosr") => "O mais leve",
+        ("imagem", "fsr4 lite") => "Imagem mais limpa, uns 3 FPS a menos",
+        ("imagem", "fsr4 on") => "O mais limpo e o mais pesado",
+        ("imagem", "fsr") => "O FSR do próprio jogo",
+        ("imagem", "xess") => "Da Intel, pesado na RX 580",
+        ("quadros", "off") => "Só os quadros do jogo",
+        ("quadros", _) => "Mais fluido, mas pode deixar rastro",
+        _ => "",
+    };
+    let hover = est.hover_em(&r);
+    if hover {
+        gfx.arredondado(r, 10.0, Cor(1.0, 1.0, 1.0, 0.03));
+    }
+    if est.focado_em(&r) {
+        theme::foco(gfx, r, 10.0);
+    }
+    alvos.push(Alvo { r, acao: Acao::CiclarOpcao { chave, passo: 1 }, focavel: true });
+    let larga = theme::largura_segmentado(gfx, &rotulos);
+    let cabe = larga + 130.0 <= r.w;
+    let controle = if cabe {
+        let atual = lista.iter().position(|v| *v == valor);
+        for (rr, valor) in theme::segmentado(gfx, r.direita(), r.centro_y(), &rotulos, atual, est.mouse).into_iter().zip(lista) {
+            alvos.push(Alvo { r: rr, acao: Acao::DefinirOpcao { chave, valor }, focavel: false });
+        }
+        larga
+    } else {
+        let (esq, dir) = theme::seletor(gfx, r.direita(), r.centro_y(), &opcoes::rotulo(chave, &valor), est.mouse);
+        alvos.push(Alvo { r: esq, acao: Acao::CiclarOpcao { chave, passo: -1 }, focavel: false });
+        alvos.push(Alvo { r: dir, acao: Acao::CiclarOpcao { chave, passo: 1 }, focavel: false });
+        theme::LARGURA_SELETOR
+    };
+    let t = Ret::new(r.x + 2.0, r.y, r.w - controle - 14.0, r.h);
+    gfx.recortar(t);
+    gfx.texto(titulo, Estilo::FortePequeno, Ret::new(t.x, t.y + 5.0, t.w, 18.0), Alinha::Esq, theme::TEXTO);
+    gfx.texto(explica, Estilo::Mini, Ret::new(t.x, t.y + 23.0, t.w, 16.0), Alinha::Esq, theme::TEXTO_SUAVE);
     gfx.soltar();
 }
 
@@ -573,9 +627,9 @@ fn cartao_status(gfx: &Gfx, janela: Ret, c: Ret, est: &Estado, alvos: &mut Vec<A
     let mut itens: [(Cor, &str, &str, String); 6] = [
         if f.pasta_ok { (ok, ic::OK, "Jogo encontrado", String::new()) } else { (erro, ic::ERRO, "Jogo não encontrado", String::new()) },
         if f.motor_ok {
-            (ok, ic::OK, if f.motor_amd { "Motor AMD" } else { "Motor LARP ativo" }, String::new())
+            (ok, ic::OK, if f.motor_amd { "Motor AMD" } else { "Motor ativo" }, String::new())
         } else {
-            (erro, ic::ERRO, "Motor LARP ausente", String::new())
+            (erro, ic::ERRO, "Motor ausente", String::new())
         },
         if shaders_ok {
             (ok, ic::OK, "Shaders compilados", tamanho_cache(f.cache.size_mb))
@@ -593,7 +647,7 @@ fn cartao_status(gfx: &Gfx, janela: Ret, c: Ret, est: &Estado, alvos: &mut Vec<A
         },
     ];
     if !nvidia && !f.motor_ok {
-        itens[1].2 = "Motor AMD/LARP ausente";
+        itens[1].2 = "Motor AMD ausente";
     }
 
     // Uma ação só: a que resolve o primeiro problema.
@@ -902,7 +956,7 @@ fn graficos(l: &mut L) {
             l.seg("Console de referência", "Series S é mais leve; Series X tem qualidade completa e Ray Tracing", "console", None);
             l.sel("Resolução", "Resolução de saída do jogo (inclui ultrawide 21:9)", "resolution", None);
             l.seg("Modo de tela", "Sem bordas é o mais prático; Alt+Enter ou F10 alterna no jogo", "display_mode", None);
-            l.tog("Esticar tela (Stretch)", "Preenche toda a tela sem barras laterais (LARP_STRETCH)", "stretch", stretch, None);
+            l.tog("Esticar tela (Stretch)", "Preenche toda a tela sem barras laterais", "stretch", stretch, None);
             l.seg("Limite de FPS", "Meta de quadros por segundo", "frame_rate", None);
             l.seg("Intervalo de sincronização", "Sincronização vertical quando FPS estiver livre (sync_interval)", "sync_interval", None);
             l.fim_secao();
@@ -911,14 +965,15 @@ fn graficos(l: &mut L) {
             let etiqueta = if cfg!(windows) { ("EXPERIMENTAL", theme::AMARELO) } else { ("RECOMENDADO", theme::VERDE) };
             l.tog("Trabalho em paralelo na placa", "Calcula o céu, as sombras e a névoa ao lado do resto do quadro. Desligue se a imagem ficar errada ou o jogo travar", "fila_paralela", fila, Some(etiqueta));
             l.sel("Orçamento de streaming", "Menos memória para placas de 8 a 12 GB (Padrão = o do console)", "stream_budget", None);
-            l.sel("Orçamento da placa (VRAM)", "Limite de memória de vídeo visível ao gerenciador do LARP", "card_budget", None);
+            l.sel("Orçamento da placa (VRAM)", "Limite de memória de vídeo que o motor usa", "card_budget", None);
             l.seg("Detalhe das texturas", "Médio economiza cerca de 75% de memória de vídeo", "texture_detail", None);
             l.fim_secao();
         }
         1 => {
             let (hud, mfg) = (l.est.cfg.fg_hudless, l.est.cfg.mfg_unlocker);
-            l.secao(ic::MONITOR, "Upscaling", 5);
+            l.secao(ic::MONITOR, "Upscaling", 6);
             l.seg("Upscaler", "Renderiza menor e reconstrói a imagem: mais FPS", "upscaler", None);
+            l.seg("FSR 4", "Imagem mais limpa que a do FSR 3.1. Só vale com o Upscaler em FSR 3.1; o Leve tira uns 3 FPS", "fsr4", None);
             l.sel("Modo do upscaler", "Qualidade é mais nítido; Desempenho dá mais FPS", "upscaler_mode", None);
             l.sel("Escala interna do jogo", "Resolução de render quando o upscaler estiver Desligado", "scaling_mode", None);
             l.sel("Nitidez", "Realce aplicado depois do upscaling", "upscaler_sharpening", None);
@@ -960,7 +1015,7 @@ fn graficos(l: &mut L) {
             l.seg("Posição do radar ultrawide", "Alinhamento do radar em telas 21:9 (experimental)", "hud_placement", None);
             l.sel("Escala do radar", "Tamanho do minimapa no canto da tela", "hud_scale", None);
             l.tog("Painel de desempenho (F9) ao abrir", "Mostra FPS, GPU e VRAM logo ao iniciar o jogo", "perf_overlay", perf, None);
-            l.tog("Avisos do Advisor no jogo", "Exibe alertas de VRAM e dicas do LARP na tela", "advisor", adv, None);
+            l.tog("Avisos do Advisor no jogo", "Exibe alertas de memória e dicas do motor na tela", "advisor", adv, None);
             l.fim_secao();
         }
         3 => {
@@ -1003,21 +1058,21 @@ fn graficos(l: &mut L) {
         _ => {
             let (cvv, wd) = (l.est.cfg.nvapi_cvv, l.est.cfg.disable_watchdog);
             let neural = if l.est.cfg.neural_plugin_path.is_empty() {
-                "Padrão: engine\\dittosr (LARP_DITTOSR_PATH)".to_owned()
+                "Padrão: engine\\dittosr".to_owned()
             } else {
                 l.est.cfg.neural_plugin_path.clone()
             };
             let nvidia = l.est.foto.hw.vendor == GpuVendor::Nvidia;
             l.secao(ic::ENGRENAGEM, "Avançado", if nvidia { 5 } else { 3 });
             if nvidia {
-                l.seg("Backend do DLSS-G", "NGX é o nativo do LARP; Streamline usa os proxies da NVIDIA", "fg_backend", None);
+                l.seg("Backend do DLSS-G", "NGX é o nativo do motor; Streamline usa os proxies da NVIDIA", "fg_backend", None);
             }
-            l.sel("Espera de pipeline por quadro", "Evita travadas longas enquanto shaders novos compilam (LARP_PIPELINE_WAIT_MS)", "pipeline_wait_ms", None);
+            l.sel("Espera de pipeline por quadro", "Evita travadas longas enquanto shaders novos compilam", "pipeline_wait_ms", None);
             if nvidia {
-                l.tog("Memória de vídeo visível à CPU", "NVIDIA com ReBAR quando o GPU_UPLOAD não está ativo, ex.: Windows 10 (LARP_CVV)", "nvapi_cvv", cvv, None);
+                l.tog("Memória de vídeo visível à CPU", "NVIDIA com ReBAR quando o GPU_UPLOAD não está ativo, ex.: Windows 10", "nvapi_cvv", cvv, None);
             }
             l.acao("Plugin neural externo", &neural, ic::PASTA, "Escolher…", EstiloBotao::Secundario, Acao::EscolherPluginNeural, false);
-            l.tog("Desativar watchdog de 30s", "Evita queda em travadas longas ao carregar mundo/shaders (LARP_TITLE_WATCHDOG=0)", "disable_watchdog", wd, None);
+            l.tog("Desativar watchdog de 30s", "Evita queda em travadas longas ao carregar mundo/shaders", "disable_watchdog", wd, None);
             l.fim_secao();
         }
     }
@@ -1175,7 +1230,7 @@ fn desempenho(l: &mut L) {
 
     let dred = est.cfg.dred_enabled;
     l.secao(ic::ESCUDO, "Diagnóstico de quedas", 1);
-    l.tog("Ligar o DRED", "Registra qual comando da placa falhou se o jogo cair com 0x887A0005 (LARP_D3D12_DRED)", "dred_enabled", dred, None);
+    l.tog("Ligar o DRED", "Registra qual comando da placa falhou se o jogo cair com 0x887A0005", "dred_enabled", dred, None);
     l.fim_secao();
 
     // Ações de suporte.
@@ -1215,9 +1270,9 @@ fn configuracoes(l: &mut L) {
             l.secao(ic::PASTA, "Pastas", 6);
             let jogo = if cfg.game_dir.is_empty() { "Não definida".to_owned() } else { cfg.game_dir.clone() };
             l.acao("Pasta do jogo", &jogo, ic::PASTA, "Alterar…", EstiloBotao::Secundario, Acao::EscolherJogo, false);
-            l.seg("Motor da GPU", "Automático escolhe engine\\amd\\larp.exe em placas AMD Radeon", "engine_channel", None);
+            l.seg("Motor da GPU", "Automático escolhe o motor AMD em placas AMD Radeon", "engine_channel", None);
             let motor_desc = if foto.motor_atual.is_empty() { cfg.engine.as_str() } else { foto.motor_atual.as_str() };
-            l.acao("Motor (larp.exe)", motor_desc, ic::ARQUIVO, "Alterar…", EstiloBotao::Secundario, Acao::EscolherMotor, false);
+            l.acao("Arquivo do motor", motor_desc, ic::ARQUIVO, "Alterar…", EstiloBotao::Secundario, Acao::EscolherMotor, false);
             l.acao("Dados e saves", &cfg.data_dir, ic::PASTA, "Alterar…", EstiloBotao::Secundario, Acao::EscolherPasta(Campo::Dados), false);
             l.acao("Cache de shaders", &cfg.cache_dir, ic::PASTA, "Alterar…", EstiloBotao::Secundario, Acao::EscolherPasta(Campo::Cache), false);
             l.acao("Logs", &cfg.logs_dir, ic::PASTA, "Alterar…", EstiloBotao::Secundario, Acao::EscolherPasta(Campo::Logs), false);
@@ -1226,7 +1281,7 @@ fn configuracoes(l: &mut L) {
         1 => {
             let ocupado = l.est.ocupado();
             let situacao = if foto.procurando_upd {
-                "Procurando uma versão nova no GitHub…".to_owned()
+                "Procurando uma versão nova…".to_owned()
             } else if let Some(v) = &foto.nova_versao {
                 format!("Versão nova disponível: {} ({})", v.tag, v.nome)
             } else if let Some(e) = &foto.erro_upd {
@@ -1237,18 +1292,17 @@ fn configuracoes(l: &mut L) {
                 "Ainda não conferido.".to_owned()
             };
             let atualizacoes = crate::atualizar::configurada();
-            l.secao(ic::SYNC, &format!("Acontese AMD Legacy v{}", crate::atualizar::versao_atual()), if atualizacoes { 3 } else { 1 });
+            l.secao(ic::SYNC, &format!("Acontese AMD Legacy v{}", crate::atualizar::versao_atual()), if atualizacoes { 2 } else { 1 });
             if !atualizacoes {
                 l.linha("Atualizações", "Atualizador desativado nesta edição", None, 0.0);
             } else {
                 l.acao("Situação", &situacao, ic::ATUALIZAR, "Procurar agora", EstiloBotao::Destaque, Acao::ProcurarAtualizacao, ocupado);
                 if let Some(v) = &foto.nova_versao {
                     let titulo = format!("Instalar a {}", v.tag);
-                    l.acao(&titulo, "O pacote é conferido pela assinatura antes de instalar", ic::BAIXAR, "Instalar", EstiloBotao::Principal, Acao::InstalarAtualizacao, ocupado);
+                    l.acao(&titulo, "Vem da página do projeto no GTA Hub e é conferida antes de instalar", ic::BAIXAR, "Instalar", EstiloBotao::Principal, Acao::InstalarAtualizacao, ocupado);
                 } else {
-                    l.acao("Motor do jogo", "Baixa de novo o larp.exe assinado da última versão", ic::BAIXAR, "Baixar motor", EstiloBotao::Secundario, Acao::BaixarMotor, ocupado);
+                    l.acao("Instalar de novo", "Baixa a última versão e põe por cima desta. Saves e configurações ficam", ic::BAIXAR, "Instalar", EstiloBotao::Secundario, Acao::BaixarMotor, ocupado);
                 }
-                l.acao("Instalar de um arquivo", "Pacote Windows x64 com a assinatura .sig ao lado", ic::PACOTE, "Escolher .zip…", EstiloBotao::Secundario, Acao::InstalarDeArquivo, ocupado);
             }
             l.fim_secao();
             l.secao(ic::ABRIR, "Atalhos", if cfg!(windows) { 3 } else { 2 });
@@ -1318,31 +1372,13 @@ fn configuracoes(l: &mut L) {
         4 => changelog_tela(l),
         5 => sobre(l),
         _ => {
-            let mods = crate::launch::tem_mods(&foto.motor_atual);
-            // No Windows, o menu só apareceu com o jogo em janela; a causa ainda não foi achada.
-            let desc = if cfg!(windows) {
-                "Liga o INDIANO MOD e os outros da pasta mods. F4 ou RB + esquerda abre o menu, só com o jogo em janela (Alt+Enter)"
-            } else {
-                "Liga o INDIANO MOD e o que mais estiver na pasta mods. No jogo, F4 ou RB + esquerda abre o menu"
-            };
-            let (tirar, ocupado) = (crate::instalador::mod_instalado(), l.est.ocupado());
-            let desinstala = crate::instalador::da_para_desinstalar();
-            let (menu, avancado) = (cfg.mod_menu, cfg.modo_avancado);
-            l.secao(ic::CONTROLE, "Mods", if tirar { 2 } else { 1 });
-            if mods {
-                l.tog("Mod menu", desc, "mod_menu", menu, Some(("EXPERIMENTAL", theme::AMARELO)));
-            } else {
-                l.acao("Mod menu (INDIANO MOD)", "Só para jogar offline. É baixado da página do projeto; o antivírus pode estranhar", ic::BAIXAR, "Instalar", EstiloBotao::Secundario, Acao::ModInstalar, ocupado);
-            }
-            if tirar {
-                l.acao("Remover o mod menu", "Apaga os arquivos do INDIANO MOD; o jogo e os saves ficam", ic::CANCELAR, "Remover", EstiloBotao::Secundario, Acao::ModRemover, ocupado);
-            }
-            l.fim_secao();
+            let (desinstala, ocupado) = (crate::instalador::da_para_desinstalar(), l.est.ocupado());
+            let avancado = cfg.modo_avancado;
             l.secao(ic::ENGRENAGEM, "Avançado", if avancado { 3 } else { 1 });
             l.tog("Modo avançado", "Mostra opções de teste: threads do preload e simulação de memória de vídeo", "modo_avancado", avancado, None);
             if avancado {
-                l.seg("Threads do preload", "Quantos núcleos preparam os shaders (LARP_PRELOAD_THREADS)", "preload_threads", None);
-                l.sel("Simular memória de vídeo", "Testa orçamentos de 8 e 12 GB (LARP_SIM_VRAM_MB)", "sim_vram_mb", None);
+                l.seg("Threads do preload", "Quantos núcleos preparam os shaders", "preload_threads", None);
+                l.sel("Simular memória de vídeo", "Testa orçamentos de 8 e 12 GB", "sim_vram_mb", None);
             }
             l.fim_secao();
             l.secao(ic::AJUDA, "Ajuda", if desinstala { 3 } else { 2 });
@@ -1418,7 +1454,7 @@ const CREDITOS: [(&str, &str, &str, &str); 10] = [
     (
         "LARP",
         "gamingwithhomie e contribuidores",
-        "O motor (larp.exe) que roda o jogo, com o menu F10 e as opções que o launcher controla.",
+        "O motor que roda o jogo, com o menu F10 e as opções que o launcher controla.",
         "GPL-3.0-or-later",
     ),
     (
@@ -1459,7 +1495,7 @@ fn sobre(l: &mut L) {
     let nx = tx + aw + 10.0;
     gfx.texto_degrade("AMD LEGACY", Estilo::Titulo, Ret::new(nx, r.y + 18.0, 280.0, 40.0), Alinha::Esq, "sobre_amd_legacy", &theme::DEGRADE_AMD, (nx, r.y + 18.0), (nx + 190.0, r.y + 50.0));
     gfx.texto(
-        &format!("Versão {} · launcher para Windows e Linux, para o motor LARP", crate::atualizar::versao_atual()),
+        &format!("Versão {} · launcher para Windows e Linux", crate::atualizar::versao_atual()),
         Estilo::Corpo,
         Ret::new(tx, r.y + 58.0, (r.direita() - tx - 20.0).max(10.0), 20.0),
         Alinha::Esq,

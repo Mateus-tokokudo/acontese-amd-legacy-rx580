@@ -230,25 +230,10 @@ pub fn procurar_na_escolhida(pasta: &Path, titulo: &str, em_uso: &Path) -> Vec<F
     procurar(pasta, titulo, em_uso, NIVEIS)
 }
 
-/// De que port é a instalação em `origem`, pelo nome das pastas.
+/// Se a instalação em `origem` é do Acontese, pelo nome das pastas.
 pub fn port(origem: &Path) -> &'static str {
-    const PORTS: [(&str, &str); 13] = [
-        ("acontese", "Acontese"),
-        ("vodka", "vodka"),
-        ("lmscenova", "LMScenova"),
-        ("revictory", "ReVIctory"),
-        ("victory", "VIctory"),
-        ("darner", "Darner"),
-        ("foxhound", "FoxHound"),
-        ("leonida", "Mandy"),
-        ("mandy", "Mandy"),
-        ("kelvaroq", "Kelvaroq"),
-        ("deviant", "deVIant"),
-        ("larpcity", "LarpCity"),
-        ("larp", "larp"),
-    ];
-    let pastas = origem.ancestors().map(|a| nome(a).to_ascii_lowercase());
-    pastas.into_iter().find_map(|p| PORTS.iter().find(|(chave, _)| p.contains(chave))).map_or("Outra instalação", |(_, n)| n)
+    let nossa = origem.ancestors().any(|a| nome(a).to_ascii_lowercase().contains("acontese"));
+    if nossa { "Acontese" } else { "Outra instalação" }
 }
 
 /// Procura saves neste computador: primeiro nas pastas em que os ports guardam os dados, depois nos discos, por até
@@ -768,9 +753,8 @@ mod tests {
     #[test]
     fn de_que_port_e_a_pasta_e_o_que_a_busca_deixa_de_fora() {
         for (caminho, qual) in [
-            ("/home/a/.wine/drive_c/users/a/AppData/Local/larp/data", "larp"),
-            ("/jogos/acontese-amdlegacy/victory-rx580/data", "VIctory"),
-            ("/x/app.skuza.vodka/data", "vodka"),
+            ("/home/a/.wine/drive_c/users/a/AppData/Local/larp/data", "Outra instalação"),
+            ("/jogos/acontese-amdlegacy/victory-rx580/data", "Acontese"),
             ("/x/Coisas/data", "Outra instalação"),
         ] {
             assert_eq!(port(&Path::new(caminho).join(T)), qual, "{caminho}");

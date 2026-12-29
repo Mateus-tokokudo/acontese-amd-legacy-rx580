@@ -10,7 +10,7 @@ fn largo(s: &str) -> Vec<u16> {
 /// Um aviso com OK.
 pub fn avisar(texto: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW};
-    let (t, c) = (largo(texto), largo("Acontese AMD Legacy"));
+    let (t, c) = (largo(texto), largo(crate::edicao::NOME));
     // SAFETY: textos terminados em zero válidos durante a chamada.
     unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), MB_OK | MB_ICONWARNING) };
 }
@@ -20,7 +20,7 @@ pub fn confirmar(texto: &str) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
     };
-    let (t, c) = (largo(texto), largo("Acontese AMD Legacy"));
+    let (t, c) = (largo(texto), largo(crate::edicao::NOME));
     let modo = MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND;
     // SAFETY: textos terminados em zero válidos durante a chamada.
     unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), modo) == IDYES }
@@ -88,7 +88,7 @@ pub fn jogo_aberto() -> bool {
             loop {
                 let end = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
                 let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
-                if name.eq_ignore_ascii_case("larp.exe") || name.eq_ignore_ascii_case("victory.exe") {
+                if crate::config::eh_o_motor(&name) || name.eq_ignore_ascii_case("victory.exe") {
                     found = true;
                     break;
                 }

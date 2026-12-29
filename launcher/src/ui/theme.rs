@@ -38,8 +38,6 @@ pub const POR_DO_SOL: [(f32, Cor); 3] = [(0.0, ROSA), (0.55, CORAL), (1.0, LARAN
 /// Os degradês das barras de uso (`Gfx::barra_gradiente`).
 pub const DEGRADE_AZUL_ROXO: [(f32, Cor); 2] = [(0.0, AZUL), (1.0, ROXO)];
 pub const DEGRADE_VERDE: [(f32, Cor); 2] = [(0.0, Cor::hex(0x2FBF71)), (1.0, Cor::hex(0xA3E635))];
-/// O "NVIDIA" do título, do verde da marca a um verde-limão.
-pub const DEGRADE_NVIDIA: [(f32, Cor); 2] = [(0.0, VERDE_NVIDIA), (1.0, Cor::hex(0xB6F04A))];
 pub const VERMELHO_AMD: Cor = Cor::hex(0xED1C24);
 pub const DEGRADE_AMD: [(f32, Cor); 2] = [(0.0, VERMELHO_AMD), (1.0, LARANJA)];
 
