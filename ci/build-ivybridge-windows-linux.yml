@@ -1,0 +1,116 @@
+name: Build Ivy Bridge (sem AVX2) Windows + Linux
+
+# Publicado em ci/ porque o GitHub App nao escreve em .github/workflows/.
+# MOVER para .github/workflows/build-ivybridge-windows-linux.yml para rodar.
+#
+# O que compila, tudo com target-cpu=ivybridge (sem AVX2/FMA/BMI):
+#   - motor (larp.exe -> AconteseLegacy.exe) com o tradutor Ivy Bridge,
+#     a partir do ZIP de fontes oficial da v1.20.0 + engine/ivybridge/
+#   - lancador Windows (deste repo)
+#   - lancador Linux (deste repo; o motor e o mesmo exe, via Proton)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, ivybridge-noavx2, fix-lancador-ci]
+    paths-ignore: ['**.md']
+
+permissions:
+  contents: read
+
+env:
+  RUSTFLAGS: '-C target-cpu=ivybridge'
+  FONTES_URL: 'https://git.gtahub.st/baianoleek2/acontese-amd-legacy/releases/download/v1.20.0/acontese-amd-legacy-v1.20.0-fontes.zip'
+  FONTES_SHA256: 'f20c28bb283ac6e4334afdde1ec394a3d63487c4153d4f92ebe4c2ec9ca0c000'
+
+jobs:
+  motor-windows:
+    name: Motor com tradutor (Windows, serve pro Linux via Proton)
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Baixar fontes oficiais do motor e conferir o hash
+        shell: pwsh
+        run: |
+          Invoke-WebRequest $env:FONTES_URL -OutFile fontes.zip
+          $hash = (Get-FileHash -Algorithm SHA256 fontes.zip).Hash.ToLowerInvariant()
+          if ($hash -ne $env:FONTES_SHA256) { throw "SHA256 das fontes nao bate: $hash" }
+          Expand-Archive fontes.zip -DestinationPath fontes
+      - name: Aplicar o tradutor Ivy Bridge no motor
+        shell: pwsh
+        run: |
+          $engine = Get-ChildItem fontes -Directory | Select-Object -First 1 |
+            ForEach-Object { Join-Path $_.FullName 'engine' }
+          python -B engine/ivybridge/apply_ivybridge.py $engine
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "ENGINE_DIR=$engine" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Compilar o motor sem AVX2
+        shell: pwsh
+        run: |
+          Set-Location $env:ENGINE_DIR
+          cargo build --locked --release -p larp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Empacotar o motor
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist/motor -Force | Out-Null
+          Copy-Item "$env:ENGINE_DIR/target/release/larp.exe" dist/motor/AconteseLegacy.exe
+          if (Test-Path "$env:ENGINE_DIR/target/shader-replace") {
+            Copy-Item "$env:ENGINE_DIR/target/shader-replace" dist/motor -Recurse
+          }
+          Copy-Item engine/ivybridge/README.md dist/motor/LEIA-ME-ivybridge.md
+          $env:GITHUB_SHA | Set-Content -Encoding ascii dist/motor/BUILD-COMMIT.txt
+          Compress-Archive -Path dist/motor/* -DestinationPath dist/acontese-motor-ivybridge-win64.zip -CompressionLevel Optimal
+          $hash = (Get-FileHash -Algorithm SHA256 dist/acontese-motor-ivybridge-win64.zip).Hash.ToLowerInvariant()
+          "$hash  acontese-motor-ivybridge-win64.zip" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acontese-motor-ivybridge-win64
+          path: |
+            dist/acontese-motor-ivybridge-win64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  lancador-windows:
+    name: Lancador Windows sem AVX2
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      RUSTFLAGS: '-C target-cpu=x86-64-v2 -C target-feature=+crt-static'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar o lancador
+        working-directory: launcher
+        shell: pwsh
+        run: |
+          cargo build --locked --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acontese-lancador-ivybridge-windows
+          path: launcher/target/release/AconteseAMDLegacy.exe
+          if-no-files-found: error
+
+  lancador-linux:
+    name: Lancador Linux sem AVX2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUSTFLAGS: '-C target-cpu=x86-64-v2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar o lancador
+        working-directory: launcher
+        run: cargo build --locked --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acontese-lancador-ivybridge-linux
+          path: launcher/target/release/AconteseAMDLegacy
+          if-no-files-found: error
