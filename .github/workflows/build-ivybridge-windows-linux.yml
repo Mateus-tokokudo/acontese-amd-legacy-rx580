@@ -12,7 +12,7 @@ name: Build Ivy Bridge (sem AVX2) Windows + Linux
 on:
   workflow_dispatch:
   push:
-    branches: [main, ivybridge-noavx2]
+    branches: [main, ivybridge-noavx2, fix-lancador-ci, fix-carros-fontes]
     paths-ignore: ['**.md']
 
 permissions:
@@ -78,10 +78,26 @@ jobs:
     name: Lancador Windows sem AVX2
     runs-on: windows-2025
     timeout-minutes: 90
+    env:
+      RUSTFLAGS: '-C target-cpu=x86-64-v2 -C target-feature=+crt-static'
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Baixar lista de carros das fontes oficiais (fora do Git)
+        shell: pwsh
+        run: |
+          # lista.json, listas.rs e listas_testes.rs tem dados do jogo e nao
+          # entram no Git (launcher/src/carros/LEIA-ME.md); vem do ZIP oficial.
+          Invoke-WebRequest $env:FONTES_URL -OutFile fontes.zip
+          $hash = (Get-FileHash -Algorithm SHA256 fontes.zip).Hash.ToLowerInvariant()
+          if ($hash -ne $env:FONTES_SHA256) { throw "SHA256 das fontes nao bate: $hash" }
+          Expand-Archive fontes.zip -DestinationPath fontes
+          $carros = Get-ChildItem fontes -Directory | Select-Object -First 1 |
+            ForEach-Object { Join-Path $_.FullName 'launcher/src/carros' }
+          foreach ($f in 'lista.json','listas.rs','listas_testes.rs') {
+            Copy-Item (Join-Path $carros $f) "launcher/src/carros/$f"
+          }
       - name: Compilar o lancador
         working-directory: launcher
         shell: pwsh
@@ -98,10 +114,19 @@ jobs:
     name: Lancador Linux sem AVX2
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      RUSTFLAGS: '-C target-cpu=x86-64-v2'
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Baixar lista de carros das fontes oficiais (fora do Git)
+        run: |
+          curl -fsSL "$FONTES_URL" -o fontes.zip
+          echo "$FONTES_SHA256  fontes.zip" | sha256sum -c -
+          unzip -q fontes.zip -d fontes
+          carros=$(find fontes -maxdepth 1 -mindepth 1 -type d | head -1)/launcher/src/carros
+          cp "$carros/lista.json" "$carros/listas.rs" "$carros/listas_testes.rs" launcher/src/carros/
       - name: Compilar o lancador
         working-directory: launcher
         run: cargo build --locked --release
